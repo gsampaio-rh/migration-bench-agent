@@ -1,7 +1,9 @@
 # External MigrationBench evaluation
 
-This pipeline **stops at handover** (`handover.json` per repo for a residual
-agent). Official MigrationBench min/max scoring is **not** implemented here.
+The deterministic pipeline emits `handover.json` (schema v3). Optional
+`migbench-agent` repairs the workspace next. Official MigrationBench min/max
+scoring is **not** part of either stage — run this eval **after** the agent
+exits (the agent cannot access the scorer).
 
 | Piece | Where |
 |---|---|
@@ -17,13 +19,28 @@ MIGBENCH_MB_ROOT=/path/to/MigrationBench \
   ./scripts/run-external-eval.sh runs/<run_id>
 ```
 
+Mode (Amazon `--is_maximal_migration`; **default maximal**):
+
+```bash
+# maximal (default): build + Java 17 majors + tests + dep version check
+MIGBENCH_EVAL_MAXIMAL=1 ./scripts/run-external-eval.sh runs/<run_id>
+
+# minimal: build + Java 17 majors + tests only
+MIGBENCH_EVAL_MAXIMAL=0 ./scripts/run-external-eval.sh runs/<run_id>
+```
+
+Amazon’s log does **not** print which mode ran. The wrapper records it in
+`eval/eval_config.json`, `eval/summary.json` (`migration_bench.mode`), and each
+per-repo JSON.
+
 ### Output layout
 
 ```text
 runs/<run_id>/eval/
   predictions.json           # batch input for Amazon run_eval
+  eval_config.json           # mode=minimal|maximal + flags actually passed
   run_eval.log               # one Amazon log for the whole batch
-  summary.json               # rollup (success_count / failure_reasons)
+  summary.json               # rollup (migration_bench.mode, success_count, …)
   <owner>__<repo>.json       # per-repo detail (why Success=False)
 ```
 
@@ -36,7 +53,8 @@ Skip the local Maven re-check (faster, less detail):
 ```bash
 MIGBENCH_EVAL_SKIP_MVN=1 ./scripts/run-external-eval.sh runs/<run_id>
 # or:
-python3 scripts/write-eval-reports.py runs/<run_id> --skip-mvn
+python3 scripts/write-eval-reports.py runs/<run_id> --skip-mvn \
+  --is-maximal-migration 1
 ```
 
 ## What we do **not** claim

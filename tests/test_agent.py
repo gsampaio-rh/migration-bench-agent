@@ -164,6 +164,17 @@ def test_shell_denies_eval_commands(tmp_path: Path) -> None:
     assert "denied" in out["error"]
 
 
+def test_shell_denies_run_external_eval_script(tmp_path: Path) -> None:
+    handover, paths = _layout(tmp_path)
+    ex = ToolExecutor(paths=paths, handover=handover)
+    out = ex.execute(
+        "shell",
+        {"command": "./scripts/run-external-eval.sh runs/some-run"},
+    )
+    assert out["ok"] is False
+    assert "denied" in out["error"]
+
+
 def test_shell_truncates_huge_output(tmp_path: Path) -> None:
     handover, paths = _layout(tmp_path)
 

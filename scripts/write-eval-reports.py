@@ -143,6 +143,52 @@ def _failure_reasons(
     return reasons
 
 
+def _resolve_migration_bench_meta(
+    eval_dir: Path,
+    *,
+    is_maximal_cli: int | None,
+    require_major_cli: int | None,
+) -> dict:
+    """Resolve mode from CLI > eval_config.json > env > Amazon default (maximal)."""
+    config_path = eval_dir / "eval_config.json"
+    from_config: dict = {}
+    if config_path.is_file():
+        try:
+            loaded = json.loads(config_path.read_text(encoding="utf-8"))
+            if isinstance(loaded.get("migration_bench"), dict):
+                from_config = loaded["migration_bench"]
+            elif isinstance(loaded, dict):
+                from_config = loaded
+        except json.JSONDecodeError:
+            from_config = {}
+
+    if is_maximal_cli is not None:
+        is_maximal = bool(is_maximal_cli)
+    elif "is_maximal_migration" in from_config:
+        is_maximal = bool(from_config["is_maximal_migration"])
+    elif from_config.get("mode") in {"maximal", "minimal"}:
+        is_maximal = from_config["mode"] == "maximal"
+    else:
+        env_val = os.environ.get("MIGBENCH_EVAL_MAXIMAL", "1")
+        is_maximal = env_val != "0"
+
+    if require_major_cli is not None:
+        require_major = int(require_major_cli)
+    elif from_config.get("require_compiled_java_major_version") is not None:
+        require_major = int(from_config["require_compiled_java_major_version"])
+    else:
+        require_major = int(
+            os.environ.get("MIGBENCH_EVAL_REQUIRE_MAJOR", str(REQUIRED_MAJOR))
+        )
+
+    mode = "maximal" if is_maximal else "minimal"
+    return {
+        "mode": mode,
+        "is_maximal_migration": is_maximal,
+        "require_compiled_java_major_version": require_major,
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("run_dir")
@@ -152,6 +198,19 @@ def main() -> int:
         help="Do not re-run mvn clean verify (faster; weaker error detail)",
     )
     parser.add_argument("--mvn-timeout", type=int, default=900)
+    parser.add_argument(
+        "--is-maximal-migration",
+        type=int,
+        choices=(0, 1),
+        default=None,
+        help="1=maximal (default Amazon), 0=minimal; recorded in summary/reports",
+    )
+    parser.add_argument(
+        "--require-compiled-java-major-version",
+        type=int,
+        default=None,
+        help="Amazon require_compiled_java_major_version (default 61)",
+    )
     args = parser.parse_args()
 
     run_dir = Path(args.run_dir).resolve()
@@ -159,9 +218,37 @@ def main() -> int:
     eval_dir.mkdir(parents=True, exist_ok=True)
     log_path = eval_dir / "run_eval.log"
     amazon_by_path = _parse_amazon_log(log_path)
+    mb_meta = _resolve_migration_bench_meta(
+        eval_dir,
+        is_maximal_cli=args.is_maximal_migration,
+        require_major_cli=args.require_compiled_java_major_version,
+    )
+
+    # Keep eval_config.json in sync when invoked standalone.
+    config_path = eval_dir / "eval_config.json"
+    if not config_path.is_file() or args.is_maximal_migration is not None:
+        config_payload = {
+            "migration_bench": mb_meta,
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+            "source": "write-eval-reports.py",
+        }
+        if config_path.is_file():
+            try:
+                existing = json.loads(config_path.read_text(encoding="utf-8"))
+                if isinstance(existing, dict):
+                    config_payload = {**existing, "migration_bench": mb_meta}
+                    config_payload.setdefault(
+                        "recorded_at", datetime.now(timezone.utc).isoformat()
+                    )
+            except json.JSONDecodeError:
+                pass
+        config_path.write_text(
+            json.dumps(config_payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
 
     diagnose_mvn = not args.skip_mvn and os.environ.get("MIGBENCH_EVAL_SKIP_MVN", "0") != "1"
     reports: list[dict] = []
+    required_major = int(mb_meta["require_compiled_java_major_version"])
 
     for child in sorted(run_dir.iterdir()):
         if not child.is_dir() or child.name in {"logs", "artifacts", "eval"}:
@@ -204,6 +291,7 @@ def main() -> int:
             "github_url": github_url,
             "workspace_path": workspace_resolved,
             "success": success,
+            "migration_bench": mb_meta,
             "amazon": {
                 "build_success": amazon.get("amazon_build_success"),
                 "num_tests": amazon.get("amazon_num_tests"),
@@ -212,8 +300,8 @@ def main() -> int:
             "diagnostics": {
                 "pom": pom,
                 "compiled_majors": majors,
-                "required_major": REQUIRED_MAJOR,
-                "majors_match_java17": majors == [REQUIRED_MAJOR],
+                "required_major": required_major,
+                "majors_match_java17": majors == [required_major],
                 "mvn_clean_verify_exit": mvn_exit,
                 "mvn_error_tail": mvn_error_tail,
                 "failure_reasons": reasons,
@@ -228,6 +316,7 @@ def main() -> int:
 
     summary = {
         "run_id": run_dir.name,
+        "migration_bench": mb_meta,
         "success_count": sum(1 for r in reports if r.get("success") is True),
         "total": len(reports),
         "repos": [
@@ -239,6 +328,7 @@ def main() -> int:
             for r in reports
         ],
         "log_ref": "eval/run_eval.log",
+        "config_ref": "eval/eval_config.json",
         "completed_at": datetime.now(timezone.utc).isoformat(),
     }
     summary_path = eval_dir / "summary.json"
@@ -247,6 +337,7 @@ def main() -> int:
     )
     print(
         f"[eval-report] wrote {summary_path} "
+        f"mode={mb_meta['mode']} "
         f"({summary['success_count']}/{summary['total']} success)",
         flush=True,
     )

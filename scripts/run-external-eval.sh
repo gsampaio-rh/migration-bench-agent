@@ -3,9 +3,10 @@
 #
 # Layout written under the run:
 #   eval/predictions.json
+#   eval/eval_config.json          # mode (minimal|maximal) + flags actually passed
 #   eval/run_eval.log              # one Amazon log for the whole batch
 #   eval/<instance_id>.json        # per-repo result + failure detail
-#   eval/summary.json              # rollup
+#   eval/summary.json              # rollup (includes migration_bench.mode)
 #
 # Prerequisites:
 #   - clone of https://github.com/amazon-science/MigrationBench
@@ -14,6 +15,10 @@
 # Usage:
 #   MIGBENCH_MB_ROOT=/path/to/MigrationBench \
 #     ./scripts/run-external-eval.sh runs/<run_id>
+#
+# Mode (Amazon --is_maximal_migration):
+#   MIGBENCH_EVAL_MAXIMAL=1  → maximal (default; dep version check + build)
+#   MIGBENCH_EVAL_MAXIMAL=0  → minimal (build + Java 17 majors + tests only)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -49,15 +54,54 @@ fi
 
 USE_DOCKER="${MIGBENCH_EVAL_DOCKER:-1}"
 WORKERS="${MIGBENCH_EVAL_WORKERS:-1}"
+# Amazon default is maximal (1). Record explicitly — the scorer log does not.
+IS_MAXIMAL="${MIGBENCH_EVAL_MAXIMAL:-1}"
+if [[ "$IS_MAXIMAL" != "0" && "$IS_MAXIMAL" != "1" ]]; then
+  echo "error: MIGBENCH_EVAL_MAXIMAL must be 0 (minimal) or 1 (maximal), got: $IS_MAXIMAL" >&2
+  exit 2
+fi
+if [[ "$IS_MAXIMAL" == "1" ]]; then
+  EVAL_MODE="maximal"
+else
+  EVAL_MODE="minimal"
+fi
+REQUIRE_MAJOR="${MIGBENCH_EVAL_REQUIRE_MAJOR:-61}"
+
+# Persist the exact flags before Amazon runs (source of truth for reports).
+python3 - "$EVAL_DIR/eval_config.json" "$EVAL_MODE" "$IS_MAXIMAL" "$REQUIRE_MAJOR" "$USE_DOCKER" "$WORKERS" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+out, mode, is_max, major, docker, workers = sys.argv[1:7]
+payload = {
+    "migration_bench": {
+        "mode": mode,
+        "is_maximal_migration": is_max == "1",
+        "require_compiled_java_major_version": int(major),
+    },
+    "use_docker": docker == "1",
+    "max_workers": int(workers),
+    "recorded_at": datetime.now(timezone.utc).isoformat(),
+}
+Path(out).write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+print(f"[external-eval] wrote {out} mode={mode}")
+PY
 
 echo "[external-eval] predictions=$PRED"
 echo "[external-eval] MigrationBench=$MB_ROOT"
+echo "[external-eval] mode=$EVAL_MODE (is_maximal_migration=$IS_MAXIMAL)"
 echo "[external-eval] output=$EVAL_DIR"
 
 cd "$MB_ROOT"
 export PYTHONPATH="${MB_ROOT}/src${PYTHONPATH:+:$PYTHONPATH}"
 
-ARGS=(--predictions_filename "$PRED" --max_workers "$WORKERS")
+ARGS=(
+  --predictions_filename "$PRED"
+  --max_workers "$WORKERS"
+  --is_maximal_migration "$IS_MAXIMAL"
+  --require_compiled_java_major_version "$REQUIRE_MAJOR"
+)
 if [[ "$USE_DOCKER" == "1" ]]; then
   ARGS+=(--use_docker)
 fi
@@ -68,9 +112,12 @@ RC=${PIPESTATUS[0]}
 set -e
 
 # Structured per-repo reports (Amazon log is boolean-only).
-python3 "$ROOT/scripts/write-eval-reports.py" "$RUN_DIR"
+python3 "$ROOT/scripts/write-eval-reports.py" "$RUN_DIR" \
+  --is-maximal-migration "$IS_MAXIMAL" \
+  --require-compiled-java-major-version "$REQUIRE_MAJOR"
 
 echo "[external-eval] run_eval exit=$RC"
+echo "[external-eval] mode=$EVAL_MODE"
 echo "[external-eval] log=$EVAL_DIR/run_eval.log"
 echo "[external-eval] per-repo JSON under $EVAL_DIR/<instance_id>.json"
 exit "$RC"
