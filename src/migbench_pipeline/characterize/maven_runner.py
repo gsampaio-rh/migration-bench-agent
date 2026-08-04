@@ -43,7 +43,7 @@ class MavenCharacterizeRunner:
             except subprocess.TimeoutExpired:
                 return CharacterizeExecResult(
                     exit_code=124,
-                    log_relpath=f"logs/maven/{_safe(label)}.log",
+                    log_relpath="maven.log",
                     error_tail="mvn test timed out",
                 )
             except OSError as exc:
@@ -64,7 +64,7 @@ class MavenCharacterizeRunner:
         tail = "\n".join((error_lines[-40:] if error_lines else lines[-40:]))
         return CharacterizeExecResult(
             exit_code=completed.returncode,
-            log_relpath=f"logs/maven/{_safe(label)}.log",
+            log_relpath="maven.log",
             error_tail=tail[:4000],
         )
 

@@ -158,11 +158,11 @@ def _run_streaming(
 
 
 def _maven_log_path(label: str) -> Path | None:
+    """Write ``maven.log`` under ``MIGBENCH_LOG_DIR`` (stage dir in layout v2)."""
     root = run_log_dir()
     if root is None:
         return None
-    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", label).strip("_") or "maven"
-    path = root / "maven" / f"{safe}.log"
+    path = root / "maven.log"
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

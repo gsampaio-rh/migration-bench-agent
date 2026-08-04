@@ -43,12 +43,17 @@ import sys
 run = Path(sys.argv[1])
 filter_raw = (sys.argv[2] or "").strip()
 wanted = set(filter_raw.split()) if filter_raw else None
+def has_handover(pkg: Path) -> bool:
+    return (pkg / "stages" / "handover" / "handover.json").is_file() or (
+        pkg / "handover.json"
+    ).is_file()
+
 ids = sorted(
     p.name
     for p in run.iterdir()
     if p.is_dir()
     and p.name not in {"eval", "logs", "artifacts"}
-    and (p / "handover.json").is_file()
+    and has_handover(p)
     and (wanted is None or p.name in wanted)
 )
 for i in ids:
@@ -66,7 +71,7 @@ if [[ ${#IDS[@]} -eq 0 ]]; then
 fi
 
 BATCH_LOG="$RUN_DIR/agent_batch.jsonl"
-SUMMARY="$RUN_DIR/agent_batch_summary.json"
+SUMMARY="$RUN_DIR/agent_summary.json"
 : >>"$RUN_DIR/agent_batch.log"
 
 if [[ "$MERGE" == "1" && -f "$BATCH_LOG" ]]; then
@@ -180,4 +185,10 @@ print(
     f"[agent-batch] summary={summary_path} passed={passed} failed={failed} "
     f"blocked={blocked} other={other}"
 )
+try:
+    from migbench_pipeline.run_layout import write_dashboard
+    write_dashboard(Path(run_dir))
+    print(f"[agent-batch] dashboard={Path(run_dir) / 'dashboard.json'}")
+except Exception as exc:  # noqa: BLE001
+    print(f"[agent-batch] dashboard skip: {exc}")
 PY

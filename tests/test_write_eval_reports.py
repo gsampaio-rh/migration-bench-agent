@@ -50,7 +50,7 @@ def test_resolve_mode_from_cli_minimal(wer, tmp_path: Path):
 def test_summary_records_migration_bench_mode(wer, tmp_path: Path, monkeypatch):
     run_dir = tmp_path / "run-x"
     repo = run_dir / "owner__repo"
-    workspace = repo / "workspace"
+    workspace = repo / "src" / "workspace"
     workspace.mkdir(parents=True)
     (workspace / "pom.xml").write_text(
         "<project><properties><java.version>17</java.version></properties></project>\n",

@@ -48,14 +48,14 @@ def _make_observed(
 def test_ledger_from_observer_ok(fixtures_dir: Path, runs_root: Path) -> None:
     run_dir = _make_observed(fixtures_dir, runs_root, "ld-ok")
     result = ledger_run(run_dir)
-    entry_path = run_dir / "known-alpha" / "ledger.json"
+    entry_path = run_dir / "known-alpha" / "stages" / "ledger" / "result.json"
     assert entry_path.is_file()
     on_disk = json.loads(entry_path.read_text(encoding="utf-8"))
     assert result["entries"][0] == on_disk
     assert on_disk["passed"] is True
     assert on_disk["status"] == "ok"
     assert on_disk["evidence"]["observe"] == "known-alpha/observe.json"
-    assert not (run_dir / "ledger.json").exists()
+    assert not (run_dir / "stages" / "ledger" / "result.json").exists()
     assert (run_dir / "summary.json").is_file()
     assert ledger_main(["--run-dir", str(run_dir)]) == 0
 
@@ -80,7 +80,7 @@ def test_ignores_eval_report(fixtures_dir: Path, runs_root: Path) -> None:
     (run_dir / "eval_report.json").write_text('{"should":"not matter"}', encoding="utf-8")
     ledger = ledger_run(run_dir)
     assert ledger["entries"][0]["passed"] is True
-    assert not (run_dir / "known-alpha" / "ledger.json").read_text(
+    assert not (run_dir / "known-alpha" / "stages" / "ledger" / "result.json").read_text(
         encoding="utf-8"
     ).startswith('{"should"')
     assert (run_dir / "eval_report.json").is_file()

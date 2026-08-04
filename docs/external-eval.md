@@ -36,12 +36,15 @@ per-repo JSON.
 ### Output layout
 
 ```text
-runs/<run_id>/eval/
-  predictions.json           # batch input for Amazon run_eval
-  eval_config.json           # mode=minimal|maximal + flags actually passed
-  run_eval.log               # one Amazon log for the whole batch
-  summary.json               # rollup (migration_bench.mode, success_count, …)
-  <owner>__<repo>.json       # per-repo detail (why Success=False)
+runs/<run_id>/
+  eval_summary.json          # Amazon rollup at run root (layout v2)
+  eval/
+    predictions.json         # batch input for Amazon run_eval
+    eval_config.json         # mode=minimal|maximal + flags actually passed
+    run_eval.log             # one Amazon log for the whole batch
+    summary.json             # same rollup under eval/ (scorer tree)
+    <owner>__<repo>.json     # per-repo detail (why Success=False)
+  <id>/stages/eval/result.json  # per-repo mirror
 ```
 
 Amazon itself only logs booleans (`Success = False`). Our wrapper adds per-repo

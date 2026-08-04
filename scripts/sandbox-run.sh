@@ -89,29 +89,34 @@ print(f"wrote {run_dir / 'summary.json'} repos={len(summary.get('repos') or [])}
 PY
 }
 
-# Fan-out a shared stage log (ingest) into every repo package.
+# Fan-out a shared stage log (ingest) into every repo package (layout v2).
 fanout_stage_log() {
   local name="$1"
   local src="$2"
   local id dest
   [[ -f "$src" ]] || return 0
   for id in "${IDS[@]}"; do
-    dest="$RUN_DIR/$id/logs/stages/${name}.log"
+    dest="$RUN_DIR/$id/stages/${name}/stage.log"
     mkdir -p "$(dirname "$dest")"
-    cp -f "$src" "$dest"
+    # Ensure non-empty banner if src somehow empty
+    if [[ ! -s "$src" ]]; then
+      printf '[%s] stage=%s status=ok note=fanout\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$name" >"$dest"
+    else
+      cp -f "$src" "$dest"
+    fi
   done
 }
 
-# Run one stage for one repo; log under <repo>/logs/stages/<name>.log
+# Run one stage for one repo; log under <repo>/stages/<name>/stage.log
 stage_repo() {
   local instance_id="$1"
   local name="$2"
   shift 2
   local start end elapsed rc stage_log rel_log
-  stage_log="$RUN_DIR/$instance_id/logs/stages/${name}.log"
-  rel_log="${instance_id}/logs/stages/${name}.log"
+  stage_log="$RUN_DIR/$instance_id/stages/${name}/stage.log"
+  rel_log="${instance_id}/stages/${name}/stage.log"
   mkdir -p "$(dirname "$stage_log")"
-  : >"$stage_log"
+  printf '[%s] stage=%s status=start\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$name" >"$stage_log"
   log "STAGE $name [$instance_id]: start $*"
   log "STAGE $name [$instance_id]: log=$rel_log"
   start="$(date +%s)"
@@ -120,6 +125,11 @@ stage_repo() {
   rc=${PIPESTATUS[0]}
   end="$(date +%s)"
   elapsed=$((end - start))
+  if [[ "$rc" -eq 0 ]]; then
+    printf '[%s] stage=%s status=ok elapsed_s=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$name" "$elapsed" >>"$stage_log"
+  else
+    printf '[%s] stage=%s status=fail exit=%s elapsed_s=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$name" "$rc" "$elapsed" >>"$stage_log"
+  fi
   log "STAGE $name [$instance_id]: done exit=$rc elapsed=${elapsed}s"
   printf '%s\n' \
     "{\"name\":\"$name\",\"instance_id\":\"$instance_id\",\"exit\":$rc,\"elapsed_s\":$elapsed,\"log\":\"$rel_log\"}" \
@@ -135,9 +145,9 @@ stage_ingest() {
   rel_log="logs/stages/${name}.log"
   stage_log="$RUN_DIR/$rel_log"
   mkdir -p "$(dirname "$stage_log")"
-  : >"$stage_log"
+  printf '[%s] stage=%s status=start\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$name" >"$stage_log"
   log "STAGE $name: start $*"
-  log "STAGE $name: log=$rel_log (fan-out to each <repo>/logs/stages/ after success)"
+  log "STAGE $name: log=$rel_log (fan-out to each <repo>/stages/ingest/stage.log after success)"
   start="$(date +%s)"
   set +e
   "$@" 2>&1 | tee -a "$stage_log" "$PIPELINE_LOG"
@@ -149,7 +159,7 @@ stage_ingest() {
     fanout_stage_log "$name" "$stage_log"
     for id in "${IDS[@]}"; do
       printf '%s\n' \
-        "{\"name\":\"$name\",\"instance_id\":\"$id\",\"exit\":0,\"elapsed_s\":$elapsed,\"log\":\"${id}/logs/stages/${name}.log\"}" \
+        "{\"name\":\"$name\",\"instance_id\":\"$id\",\"exit\":0,\"elapsed_s\":$elapsed,\"log\":\"${id}/stages/${name}/stage.log\"}" \
         >>"$META_STAGES_JSONL"
     done
   else
@@ -206,7 +216,7 @@ log "pipeline begin run_id=$RUN_ID app_version=$APP_VERSION"
 log "instances=${IDS[*]}"
 log "fixtures=$BENCH_DIR runs_root=$RUNS_ROOT verbose=$MIGBENCH_VERBOSE"
 log "stages: ingest→characterize_baseline→rewrite→characterize_workspace→observe→ledger→residual→handover"
-log "shared logs: <run>/logs/ ; per-repo stage logs: <run>/<instance_id>/logs/stages/"
+log "shared logs: <run>/logs/ ; per-repo stage logs: <run>/<instance_id>/stages/<stage>/stage.log"
 log "expect slow stages: characterize + rewrite (Maven / OpenRewrite)"
 
 INGEST_ARGS=(--runs-root "$RUNS_ROOT" --fixtures-dir "$BENCH_DIR" --run-id "$RUN_ID")
@@ -289,12 +299,25 @@ fi
 if [[ -f "$PIPELINE_LOG" ]]; then
   log "  OK  logs/pipeline.log"
 fi
-for repo in "$RUN_DIR"/*/workspace; do
+for repo in "$RUN_DIR"/*/src/workspace; do
   [[ -d "$repo" ]] || continue
-  pkg="$(dirname "$repo")"
+  pkg="$(dirname "$(dirname "$repo")")"
   id="$(basename "$pkg")"
-  log "  OK  ${id}/{workspace,baseline,logs/stages,logs/maven,artifacts,*.json}"
+  log "  OK  ${id}/{src/workspace,src/baseline,stages/*,artifacts,agent}"
 done
+# Live ops snapshot (non-fatal if python helper missing)
+python3 - <<PY || true
+from pathlib import Path
+import sys
+sys.path.insert(0, "/workspace/src")
+sys.path.insert(0, str(Path("${ROOT:-.}") / "src"))
+try:
+    from migbench_pipeline.run_layout import write_dashboard
+    write_dashboard(Path("$RUN_DIR"))
+    print("[dashboard] wrote $RUN_DIR/dashboard.json")
+except Exception as exc:
+    print(f"[dashboard] skip: {exc}")
+PY
 log "Official MigrationBench eval is external — see docs/external-eval.md"
 log "  ./scripts/export-migrationbench-predictions.sh $RUN_DIR"
 

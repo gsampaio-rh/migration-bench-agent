@@ -15,10 +15,11 @@ from migbench_pipeline.run_layout import (
     INGEST_NAME,
     baseline_dir,
     read_repo_json,
-    repo_logs_dir,
     select_instance_ids,
+    stage_dir,
     workspace_dir,
     write_repo_json,
+    write_stage_log_banner,
     write_summary,
 )
 from migbench_pipeline.util.pom_inspect import class_majors, read_pom_java_props
@@ -114,9 +115,17 @@ def _process_instance(
             "completed_at": datetime.now(timezone.utc).isoformat(),
         }
 
-    log_dir = repo_logs_dir(run_dir, instance_id)
+    stage_name = f"characterize_{target}"
+    log_dir = stage_dir(run_dir, instance_id, stage_name)
     label = f"characterize_{target}/{instance_id}"
+    write_stage_log_banner(run_dir, instance_id, stage_name, status="start")
     exec_result = runner.run(project_dir, label=label, log_dir=log_dir)
+    write_stage_log_banner(
+        run_dir,
+        instance_id,
+        stage_name,
+        status="ok" if exec_result.exit_code == 0 else "fail",
+    )
     tests = parse_surefire_reports(project_dir)
     counts = summarize_tests(tests)
     surefire = project_dir / "target" / "surefire-reports"

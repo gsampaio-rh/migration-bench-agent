@@ -1,6 +1,6 @@
 # migbench-pipeline
 
-Deterministic MigrationBench pipeline (**v1.0.0**): ingest → OpenRewrite 8→17 → **observer** → **ledger** → **residual** → **handover** (zero LLM), then optional **`migbench-agent`** residual repair loop.
+Deterministic MigrationBench pipeline (**v1.1.0**): ingest → OpenRewrite 8→17 → **observer** → **ledger** → **residual** → **handover** (zero LLM), then optional **`migbench-agent`** residual repair loop.
 
 **Official scoring is a separate process after the agent:** Amazon’s
 [MigrationBench](https://github.com/amazon-science/MigrationBench) `run_eval.py`

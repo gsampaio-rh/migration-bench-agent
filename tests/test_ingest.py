@@ -52,7 +52,7 @@ def test_single_instance_creates_run_and_byte_identical_workspace(
     run_dir = runs_root / "run-single"
     assert run_dir.is_dir()
     assert (run_dir / "summary.json").is_file()
-    assert (run_dir / "known-alpha" / "ingest.json").is_file()
+    assert (run_dir / "known-alpha" / "stages" / "ingest" / "result.json").is_file()
     assert set(manifest) >= REQUIRED_MANIFEST_KEYS
     assert manifest["dataset_id"] == DATASET_ID
     assert manifest["instance_ids"] == ["known-alpha"]
@@ -60,7 +60,7 @@ def test_single_instance_creates_run_and_byte_identical_workspace(
 
     workspace = Path(manifest["workspaces"][0]["path"])
     assert workspace.is_dir()
-    assert workspace == run_dir / "known-alpha" / "workspace"
+    assert workspace == run_dir / "known-alpha" / "src" / "workspace"
     assert workspace.is_dir()
     assert not (run_dir / "workspaces").exists()
     _assert_byte_identical_workspace(fixtures_dir, "known-alpha", workspace)
@@ -174,7 +174,7 @@ def test_bootstrap_logs_dir_is_reused_and_preserved(
 
     assert manifest["instance_ids"] == ["known-alpha"]
     assert fetch_log.read_text(encoding="utf-8") == "fetch ok\n"
-    assert (run_dir / "known-alpha" / "workspace").is_dir()
+    assert (run_dir / "known-alpha" / "src" / "workspace").is_dir()
     assert (run_dir / "summary.json").is_file()
 
 
@@ -268,10 +268,10 @@ def test_ingest_writes_baseline(
         run_id="baseline-check",
     )
     run_dir = runs_root / "baseline-check"
-    baseline = run_dir / "known-alpha" / "baseline"
+    baseline = run_dir / "known-alpha" / "src" / "baseline"
     workspace = Path(manifest["workspaces"][0]["path"])
     assert baseline.is_dir()
-    assert workspace == run_dir / "known-alpha" / "workspace"
+    assert workspace == run_dir / "known-alpha" / "src" / "workspace"
     assert (run_dir / "known-alpha" / "logs").is_dir()
     assert (run_dir / "known-alpha" / "artifacts").is_dir()
     assert (baseline / "pom.xml").read_bytes() == (workspace / "pom.xml").read_bytes()

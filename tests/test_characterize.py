@@ -71,7 +71,7 @@ def test_characterize_baseline_and_workspace(
     stub = StubCharacterizeRunner(exit_code=1)
     out = characterize_run(run_dir, target="baseline", runner=stub)
     assert out["target"] == "baseline"
-    path = run_dir / "known-alpha" / "characterize_baseline.json"
+    path = run_dir / "known-alpha" / "stages" / "characterize_baseline" / "result.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     assert data["exit_code"] == 1
     assert data["tests_passed"] == 1
@@ -80,4 +80,4 @@ def test_characterize_baseline_and_workspace(
 
     stub2 = StubCharacterizeRunner(exit_code=0)
     characterize_run(run_dir, target="workspace", runner=stub2)
-    assert (run_dir / "known-alpha" / "characterize_workspace.json").is_file()
+    assert (run_dir / "known-alpha" / "stages" / "characterize_workspace" / "result.json").is_file()

@@ -59,7 +59,7 @@ def test_default_ok_with_rewrite_absent(fixtures_dir: Path, runs_root: Path) -> 
     run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-ok")
     report = observe_run(run_dir)
     on_disk = json.loads(
-        (run_dir / "known-alpha" / "observe.json").read_text(encoding="utf-8")
+        (run_dir / "known-alpha" / "stages" / "observe" / "result.json").read_text(encoding="utf-8")
     )
     assert report["workspaces"][0] == on_disk
     assert report["checks_run"][0] == "workspace_present"
@@ -89,7 +89,7 @@ def test_stub_warning_status_findings_exit_zero(
 
 def test_missing_workspace_failed(fixtures_dir: Path, runs_root: Path) -> None:
     run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-missing")
-    ingest_path = run_dir / "known-alpha" / "ingest.json"
+    ingest_path = run_dir / "known-alpha" / "stages" / "ingest" / "result.json"
     ingest = json.loads(ingest_path.read_text(encoding="utf-8"))
     ingest["workspace_path"] = str(run_dir / "gone")
     ingest_path.write_text(json.dumps(ingest), encoding="utf-8")
@@ -115,18 +115,19 @@ def test_empty_run_no_packages(tmp_path: Path) -> None:
     run_dir.mkdir()
     with pytest.raises(ObserveError, match="no repo packages"):
         observe_run(run_dir)
-    assert not (run_dir / "known-alpha" / "observe.json").exists()
+    assert not (run_dir / "known-alpha" / "stages" / "observe" / "result.json").exists()
 
 
 def test_rewrite_changed_missing_diff_warning(
     fixtures_dir: Path, runs_root: Path
 ) -> None:
     run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-nodiff")
-    (run_dir / "known-alpha" / "rewrite.json").write_text(
+    (run_dir / "known-alpha" / "stages" / "rewrite").mkdir(parents=True, exist_ok=True)
+    (run_dir / "known-alpha" / "stages" / "rewrite" / "result.json").write_text(
         json.dumps(
             {
                 "instance_id": "known-alpha",
-                "workspace_path": str(run_dir / "known-alpha" / "workspace"),
+                "workspace_path": str(run_dir / "known-alpha" / "src" / "workspace"),
                 "status": "changed",
                 "diff_path": "known-alpha/artifacts/rewrite.diff",
                 "error": None,
@@ -147,11 +148,12 @@ def test_rewrite_changed_with_diff_info(fixtures_dir: Path, runs_root: Path) -> 
     run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-diff")
     diff = run_dir / "known-alpha" / "artifacts" / "rewrite.diff"
     diff.write_text("--- a\n+++ b\n", encoding="utf-8")
-    (run_dir / "known-alpha" / "rewrite.json").write_text(
+    (run_dir / "known-alpha" / "stages" / "rewrite").mkdir(parents=True, exist_ok=True)
+    (run_dir / "known-alpha" / "stages" / "rewrite" / "result.json").write_text(
         json.dumps(
             {
                 "instance_id": "known-alpha",
-                "workspace_path": str(run_dir / "known-alpha" / "workspace"),
+                "workspace_path": str(run_dir / "known-alpha" / "src" / "workspace"),
                 "status": "changed",
                 "diff_path": "known-alpha/artifacts/rewrite.diff",
                 "error": None,
@@ -174,7 +176,8 @@ def test_invalid_rewrite_json_treated_as_absent(
     fixtures_dir: Path, runs_root: Path
 ) -> None:
     run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-bad-rw")
-    (run_dir / "known-alpha" / "rewrite.json").write_text("not-json{{{", encoding="utf-8")
+    (run_dir / "known-alpha" / "stages" / "rewrite").mkdir(parents=True, exist_ok=True)
+    (run_dir / "known-alpha" / "stages" / "rewrite" / "result.json").write_text("not-json{{{", encoding="utf-8")
     report = observe_run(run_dir)
     assert report["workspaces"][0]["status"] == "ok"
     assert any(
@@ -185,12 +188,13 @@ def test_invalid_rewrite_json_treated_as_absent(
 def test_rerun_overwrites(fixtures_dir: Path, runs_root: Path) -> None:
     run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-rerun")
     first = observe_run(run_dir, checks=[])
-    (run_dir / "known-alpha" / "observe.json").write_text(
+    (run_dir / "known-alpha" / "stages" / "observe").mkdir(parents=True, exist_ok=True)
+    (run_dir / "known-alpha" / "stages" / "observe" / "result.json").write_text(
         '{"stale": true}\n', encoding="utf-8"
     )
     second = observe_run(run_dir, checks=[WarningStub()])
     on_disk = json.loads(
-        (run_dir / "known-alpha" / "observe.json").read_text(encoding="utf-8")
+        (run_dir / "known-alpha" / "stages" / "observe" / "result.json").read_text(encoding="utf-8")
     )
     assert "stale" not in on_disk
     assert second["workspaces"][0] == on_disk
@@ -202,11 +206,11 @@ def test_ignores_eval_report_presence(
 ) -> None:
     run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-ignore-eval")
     first = observe_run(run_dir, checks=[])
-    first_disk = (run_dir / "known-alpha" / "observe.json").read_text(encoding="utf-8")
+    first_disk = (run_dir / "known-alpha" / "stages" / "observe" / "result.json").read_text(encoding="utf-8")
     (run_dir / "eval_report.json").write_text("not-json-junk{{{", encoding="utf-8")
     second = observe_run(run_dir, checks=[])
     assert first["workspaces"] == second["workspaces"]
-    assert (run_dir / "known-alpha" / "observe.json").read_text(encoding="utf-8") == first_disk
+    assert (run_dir / "known-alpha" / "stages" / "observe" / "result.json").read_text(encoding="utf-8") == first_disk
 
 
 def test_no_eval_imports_in_observer_src_or_tests() -> None:

@@ -43,9 +43,11 @@ prefer_diff = sys.argv[3] == "1"
 
 predictions = []
 for child in sorted(run_dir.iterdir()):
-    if not child.is_dir() or child.name in {"logs", "artifacts"}:
+    if not child.is_dir() or child.name in {"logs", "artifacts", "eval"}:
         continue
-    workspace = child / "workspace"
+    workspace = child / "src" / "workspace"
+    if not workspace.is_dir():
+        workspace = child / "workspace"
     if not workspace.is_dir():
         continue
     instance_id = child.name
@@ -56,7 +58,9 @@ for child in sorted(run_dir.iterdir()):
     github_url = f"https://github.com/{owner}/{repo}"
     item: dict = {"github_url": github_url, "instance_id": instance_id}
 
-    rewrite_path = child / "rewrite.json"
+    rewrite_path = child / "stages" / "rewrite" / "result.json"
+    if not rewrite_path.is_file():
+        rewrite_path = child / "rewrite.json"
     rewrite = {}
     if rewrite_path.is_file():
         try:

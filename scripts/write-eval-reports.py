@@ -253,7 +253,9 @@ def main() -> int:
     for child in sorted(run_dir.iterdir()):
         if not child.is_dir() or child.name in {"logs", "artifacts", "eval"}:
             continue
-        workspace = child / "workspace"
+        workspace = child / "src" / "workspace"
+        if not workspace.is_dir():
+            workspace = child / "workspace"
         if not workspace.is_dir():
             continue
         instance_id = child.name
@@ -262,7 +264,9 @@ def main() -> int:
         # Also match by suffix if Amazon path differs slightly.
         if not amazon:
             for path, payload in amazon_by_path.items():
-                if path.endswith(f"/{instance_id}/workspace"):
+                if path.endswith(f"/{instance_id}/workspace") or path.endswith(
+                    f"/{instance_id}/src/workspace"
+                ):
                     amazon = payload
                     break
 
@@ -311,6 +315,11 @@ def main() -> int:
         }
         out = eval_dir / f"{instance_id}.json"
         out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        stage_eval = child / "stages" / "eval" / "result.json"
+        stage_eval.parent.mkdir(parents=True, exist_ok=True)
+        stage_eval.write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
         reports.append(report)
         print(f"[eval-report] wrote {out}", flush=True)
 
@@ -332,15 +341,21 @@ def main() -> int:
         "completed_at": datetime.now(timezone.utc).isoformat(),
     }
     summary_path = eval_dir / "summary.json"
-    summary_path.write_text(
-        json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    summary_text = json.dumps(summary, indent=2, sort_keys=True) + "\n"
+    summary_path.write_text(summary_text, encoding="utf-8")
+    (run_dir / "eval_summary.json").write_text(summary_text, encoding="utf-8")
     print(
         f"[eval-report] wrote {summary_path} "
         f"mode={mb_meta['mode']} "
         f"({summary['success_count']}/{summary['total']} success)",
         flush=True,
     )
+    try:
+        from migbench_pipeline.run_layout import write_dashboard
+
+        write_dashboard(run_dir)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[eval-report] dashboard skip: {exc}", flush=True)
     return 0
 
 

@@ -25,9 +25,11 @@ from migbench_pipeline.run_layout import (
     OBSERVE_NAME,
     RESIDUAL_NAME,
     REWRITE_NAME,
+    baseline_rel,
     read_repo_json,
     rewrite_diff_rel,
     select_instance_ids,
+    workspace_rel,
     write_repo_json,
     write_summary,
 )
@@ -117,8 +119,8 @@ def _build_handover(
             "verifiers": goal_verifiers(spring_detected=spring_detected),
         },
         "context": {
-            "workspace_path": f"{instance_id}/workspace",
-            "baseline_path": f"{instance_id}/baseline",
+            "workspace_path": workspace_rel(instance_id),
+            "baseline_path": baseline_rel(instance_id),
             "rewrite_status": rewrite.get("status"),
             "spring_detected": spring_detected,
             "spring_boot_version_before": rewrite.get(
@@ -139,47 +141,50 @@ def _build_handover(
         },
         "characterization": {
             "baseline": _char_summary(
-                baseline_char, f"{instance_id}/{CHARACTERIZE_BASELINE_NAME}"
+                baseline_char,
+                f"{instance_id}/stages/characterize_baseline/result.json",
             ),
             "workspace": _char_summary(
-                workspace_char, f"{instance_id}/{CHARACTERIZE_WORKSPACE_NAME}"
+                workspace_char,
+                f"{instance_id}/stages/characterize_workspace/result.json",
             ),
             "regressions": regressions,
         },
         "tasks": tasks,
         "artifacts": {
             "ingest": (
-                f"{instance_id}/{INGEST_NAME}"
+                f"{instance_id}/stages/ingest/result.json"
                 if read_repo_json(run_dir, instance_id, INGEST_NAME)
                 else None
             ),
             "rewrite": (
-                f"{instance_id}/{REWRITE_NAME}" if rewrite else None
+                f"{instance_id}/stages/rewrite/result.json" if rewrite else None
             ),
             "rewrite_diff": (
                 diff_rel if (run_dir / diff_rel).is_file() else None
             ),
             "observe": (
-                f"{instance_id}/{OBSERVE_NAME}"
+                f"{instance_id}/stages/observe/result.json"
                 if read_repo_json(run_dir, instance_id, OBSERVE_NAME)
                 else None
             ),
             "ledger": (
-                f"{instance_id}/{LEDGER_NAME}"
+                f"{instance_id}/stages/ledger/result.json"
                 if read_repo_json(run_dir, instance_id, LEDGER_NAME)
                 else None
             ),
-            "residual_graph": f"{instance_id}/{RESIDUAL_NAME}",
+            "residual_graph": f"{instance_id}/stages/residual/result.json",
             "characterize_baseline": (
-                f"{instance_id}/{CHARACTERIZE_BASELINE_NAME}"
+                f"{instance_id}/stages/characterize_baseline/result.json"
                 if baseline_char
                 else None
             ),
             "characterize_workspace": (
-                f"{instance_id}/{CHARACTERIZE_WORKSPACE_NAME}"
+                f"{instance_id}/stages/characterize_workspace/result.json"
                 if workspace_char
                 else None
             ),
+            "handover": f"{instance_id}/stages/handover/handover.json",
         },
         "constraints": agent_constraints(),
     }

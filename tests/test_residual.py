@@ -46,14 +46,14 @@ def _pipeline(fixtures_dir: Path, runs_root: Path, run_id: str, *, warning: bool
 def test_residual_empty_when_all_ok(fixtures_dir: Path, runs_root: Path) -> None:
     run_dir = _pipeline(fixtures_dir, runs_root, "rs-ok", warning=False)
     result = residual_run(run_dir)
-    graph_path = run_dir / "known-alpha" / "residual_graph.json"
+    graph_path = run_dir / "known-alpha" / "stages" / "residual" / "result.json"
     assert graph_path.is_file()
     graph = json.loads(graph_path.read_text(encoding="utf-8"))
     assert result["graphs"][0] == graph
     assert graph["instance_id"] == "known-alpha"
     assert graph["source_artifacts"]["ledger"] == "known-alpha/ledger.json"
     assert graph["nodes"] == []
-    assert not (run_dir / "residual_graph.json").exists()
+    assert not (run_dir / "stages" / "residual" / "result.json").exists()
     assert (run_dir / "summary.json").is_file()
     assert residual_main(["--run-dir", str(run_dir)]) == 0
 
@@ -70,12 +70,13 @@ def test_residual_nodes_from_warnings(fixtures_dir: Path, runs_root: Path) -> No
 def test_residual_process_failure_before_findings(tmp_path: Path) -> None:
     run_dir = tmp_path / "rs-fail"
     pkg = run_dir / "x"
-    (pkg / "workspace").mkdir(parents=True)
-    (pkg / "ledger.json").write_text(
+    (pkg / "src" / "workspace").mkdir(parents=True)
+    (pkg / "stages" / "ledger").mkdir(parents=True, exist_ok=True)
+    (pkg / "stages" / "ledger" / "result.json").write_text(
         json.dumps(
             {
                 "instance_id": "x",
-                "workspace_path": str(pkg / "workspace"),
+                "workspace_path": str(pkg / "src" / "workspace"),
                 "status": "failed",
                 "findings": [
                     {
@@ -97,7 +98,7 @@ def test_residual_process_failure_before_findings(tmp_path: Path) -> None:
     ids = {n["id"] for n in graph["nodes"]}
     assert "x:process_failure" in ids
     assert any(e["from"] == "x:process_failure" for e in graph["edges"])
-    assert (pkg / "residual_graph.json").is_file()
+    assert (pkg / "stages" / "residual" / "result.json").is_file()
 
 
 def test_missing_ledger(tmp_path: Path) -> None:

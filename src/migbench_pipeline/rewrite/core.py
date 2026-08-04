@@ -14,10 +14,12 @@ from migbench_pipeline.run_layout import (
     INGEST_NAME,
     REWRITE_NAME,
     read_repo_json,
-    repo_logs_dir,
     rewrite_diff_rel,
     select_instance_ids,
+    stage_dir,
+    workspace_dir,
     write_repo_json,
+    write_stage_log_banner,
     write_summary,
 )
 from migbench_pipeline.util.pom_inspect import (
@@ -100,7 +102,7 @@ def _process_instance(
     if isinstance(workspace_path_raw, str) and workspace_path_raw:
         workspace_path = Path(workspace_path_raw)
     else:
-        workspace_path = run_dir / instance_id / "workspace"
+        workspace_path = workspace_dir(run_dir, instance_id)
 
     if not workspace_path.is_dir():
         return _rewrite_item(
@@ -112,14 +114,18 @@ def _process_instance(
         )
 
     before = _snapshot_files(workspace_path)
-    repo_log = repo_logs_dir(run_dir, instance_id)
+    repo_log = stage_dir(run_dir, instance_id, "rewrite")
     repo_log.mkdir(parents=True, exist_ok=True)
+    write_stage_log_banner(run_dir, instance_id, "rewrite", status="start")
     previous_log_dir = os.environ.get("MIGBENCH_LOG_DIR")
     os.environ["MIGBENCH_LOG_DIR"] = str(repo_log)
     try:
         try:
             outcome = runner.run(workspace_path, recipe_id)
         except Exception as exc:  # noqa: BLE001 — per-workspace isolation
+            write_stage_log_banner(
+                run_dir, instance_id, "rewrite", status="fail", note=str(exc)[:200]
+            )
             return _rewrite_item(
                 instance_id,
                 str(workspace_path),
@@ -144,6 +150,13 @@ def _process_instance(
 
     telemetry = dict(outcome.telemetry or {})
     if outcome.status == "failed":
+        write_stage_log_banner(
+            run_dir,
+            instance_id,
+            "rewrite",
+            status="fail",
+            note=(outcome.error or "failed")[:200],
+        )
         return _rewrite_item(
             instance_id,
             str(workspace_path),
@@ -152,6 +165,7 @@ def _process_instance(
             error=outcome.error or "rewrite runner failed",
             telemetry=telemetry,
         )
+    write_stage_log_banner(run_dir, instance_id, "rewrite", status="ok")
 
     after = _snapshot_files(workspace_path)
     diff_text = _build_unified_diff(before, after)

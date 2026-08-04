@@ -106,7 +106,9 @@ def test_handover_has_tasks_from_workspace_tests(
     residual_run(run_dir)
     out = handover_run(run_dir)
     doc = json.loads(
-        (run_dir / "known-alpha" / "handover.json").read_text(encoding="utf-8")
+        (
+            run_dir / "known-alpha" / "stages" / "handover" / "handover.json"
+        ).read_text(encoding="utf-8")
     )
     assert doc["schema_version"] == 3
     assert doc["goal"]["target"] == "java17_migrationbench"
@@ -123,7 +125,9 @@ def test_handover_has_tasks_from_workspace_tests(
     assert any(t["kind"] in {"test_failure", "finding"} for t in doc["tasks"])
     assert all("related_task_ids" in t for t in doc["tasks"])
     assert all("depends_on" in t for t in doc["tasks"])
-    assert doc["artifacts"]["residual_graph"].endswith("residual_graph.json")
+    assert doc["artifacts"]["residual_graph"].endswith(
+        "stages/residual/result.json"
+    )
     assert "blocking_facts" in doc["context"]
     assert "Do not invoke OpenRewrite" in doc["constraints"][3]
     assert out["run_id"] == "ho-1"
@@ -293,7 +297,7 @@ def test_handover_spring_residual_writes_verifiers_and_dedup(
                     "check_id": "spring_boot_major",
                     "severity": "error",
                     "message": "Spring Boot major 2 (< 3)",
-                    "evidence_path": "known-alpha/workspace/pom.xml",
+                    "evidence_path": "known-alpha/src/workspace/pom.xml",
                 },
                 {
                     "id": "known-alpha:static_gap:spring_upgrade_noop:3",
@@ -309,7 +313,9 @@ def test_handover_spring_residual_writes_verifiers_and_dedup(
     )
     handover_run(run_dir)
     doc = json.loads(
-        (run_dir / "known-alpha" / "handover.json").read_text(encoding="utf-8")
+        (
+            run_dir / "known-alpha" / "stages" / "handover" / "handover.json"
+        ).read_text(encoding="utf-8")
     )
     assert doc["schema_version"] == 3
     assert len(doc["tasks"]) == 2
