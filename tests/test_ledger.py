@@ -1,4 +1,4 @@
-"""Offline ledger tests — observer-backed, before eval."""
+"""Offline ledger tests — per-repo observe → ledger."""
 
 from __future__ import annotations
 
@@ -47,15 +47,16 @@ def _make_observed(
 
 def test_ledger_from_observer_ok(fixtures_dir: Path, runs_root: Path) -> None:
     run_dir = _make_observed(fixtures_dir, runs_root, "ld-ok")
-    ledger = ledger_run(run_dir)
-    assert ledger == json.loads((run_dir / "ledger.json").read_text(encoding="utf-8"))
-    assert set(ledger) == {"run_id", "entries", "source_artifacts", "completed_at"}
-    assert ledger["source_artifacts"]["observer_report"] == "observer_report.json"
-    assert "nodes" not in ledger and "edges" not in ledger
-    entry = ledger["entries"][0]
-    assert entry["passed"] is True
-    assert entry["status"] == "ok"
-    assert entry["evidence"]["observer_report"] == "observer_report.json"
+    result = ledger_run(run_dir)
+    entry_path = run_dir / "known-alpha" / "ledger.json"
+    assert entry_path.is_file()
+    on_disk = json.loads(entry_path.read_text(encoding="utf-8"))
+    assert result["entries"][0] == on_disk
+    assert on_disk["passed"] is True
+    assert on_disk["status"] == "ok"
+    assert on_disk["evidence"]["observe"] == "known-alpha/observe.json"
+    assert not (run_dir / "ledger.json").exists()
+    assert (run_dir / "summary.json").is_file()
     assert ledger_main(["--run-dir", str(run_dir)]) == 0
 
 
@@ -66,12 +67,11 @@ def test_ledger_findings_not_passed(fixtures_dir: Path, runs_root: Path) -> None
     assert ledger["entries"][0]["status"] == "findings"
 
 
-def test_missing_observer_report(tmp_path: Path) -> None:
+def test_missing_observe(tmp_path: Path) -> None:
     run_dir = tmp_path / "empty"
     run_dir.mkdir()
-    with pytest.raises(LedgerError, match="missing observer_report"):
+    with pytest.raises(LedgerError, match="no repo packages"):
         ledger_run(run_dir)
-    assert not (run_dir / "ledger.json").exists()
     assert ledger_main(["--run-dir", str(run_dir)]) == 1
 
 
@@ -80,7 +80,10 @@ def test_ignores_eval_report(fixtures_dir: Path, runs_root: Path) -> None:
     (run_dir / "eval_report.json").write_text('{"should":"not matter"}', encoding="utf-8")
     ledger = ledger_run(run_dir)
     assert ledger["entries"][0]["passed"] is True
-    assert "eval_report" not in json.dumps(ledger["source_artifacts"])
+    assert not (run_dir / "known-alpha" / "ledger.json").read_text(
+        encoding="utf-8"
+    ).startswith('{"should"')
+    assert (run_dir / "eval_report.json").is_file()
 
 
 def test_cli_stderr(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

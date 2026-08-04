@@ -11,21 +11,29 @@ from migbench_pipeline.ledger.errors import LedgerError
 
 
 def build_parser() -> argparse.ArgumentParser:
-    return argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="migbench-ledger",
         description=(
-            "Build a structured ledger from observer_report.json "
-            "(before MigrationBench eval)."
+            "Build per-repo ledger.json from each observe.json "
+            "(before residual)."
         ),
     )
+    parser.add_argument("--run-dir", required=True)
+    parser.add_argument(
+        "--instance-id",
+        dest="instance_ids",
+        action="append",
+        default=None,
+        help="Limit to one instance (repeatable). Default: all packages in run_dir.",
+    )
+    return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    parser.add_argument("--run-dir", required=True)
     args = parser.parse_args(argv)
     try:
-        ledger_run(Path(args.run_dir))
+        ledger_run(Path(args.run_dir), instance_ids=args.instance_ids)
     except LedgerError as exc:
         print(f"ledger error: {exc}", file=sys.stderr)
         return 1

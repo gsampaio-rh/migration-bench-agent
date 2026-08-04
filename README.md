@@ -1,8 +1,10 @@
 # migbench-pipeline
 
-Deterministic MigrationBench pipeline (v0): ingest → OpenRewrite 8→17 → **observer** → **ledger** → **residual** → oracle **eval** (dual min/max). Zero LLM.
+Deterministic MigrationBench pipeline (v0): ingest → OpenRewrite 8→17 → **observer** → **ledger** → **residual**. Zero LLM.
 
-**observer ≠ eval:** post-rewrite analysis/check is not the MigrationBench oracle. Ledger + residual run from observer evidence **before** eval.
+**Official scoring is external:** Hugging Face hosts the datasets; Amazon’s
+[MigrationBench](https://github.com/amazon-science/MigrationBench) `run_eval.py`
+is the scorer. See [docs/external-eval.md](docs/external-eval.md).
 
 ## Ingest (feat-ingest)
 
@@ -57,29 +59,44 @@ result = rewrite_run(Path("runs/<run_id>"), recipe_id=DEFAULT_RECIPE_ID, runner=
 
 Artifacts written under the run directory:
 
-- `rewrite_result.json` — per-workspace status (`changed` / `unchanged` / `failed`)
-- `artifacts/rewrite/<instance_id>.diff` — unified diff when status is `changed`
+- `<instance_id>/rewrite.json` — status (`changed` / `unchanged` / `failed`)
+- `<instance_id>/artifacts/rewrite.diff` — unified diff when status is `changed`
 
 ### OpenRewrite production adapter
 
-Default recipe: `org.openrewrite.java.migrate.UpgradeToJava17`.
+Pinned Maven Central coordinates (no floating `RELEASE` tags):
 
-Production CLI uses the Maven OpenRewrite adapter
-(`migbench_pipeline.rewrite.adapters.maven_openrewrite.MavenOpenRewriteRunner`):
+| Coordinate | Version | Role |
+|---|---|---|
+| `org.openrewrite.maven:rewrite-maven-plugin` | `6.45.0` | runner |
+| `org.openrewrite.recipe:rewrite-migrate-java` | `3.41.0` | Java 8→17 |
+| `org.openrewrite.recipe:rewrite-spring` | `6.36.0` | Spring Boot 3.x (when POM looks like Spring) |
+
+Default recipe stack (when `--recipe` is omitted / `UpgradeToJava17` / `auto`):
+
+1. `org.openrewrite.java.migrate.UpgradeToJava17`
+   ([OpenRewrite docs](https://docs.openrewrite.org/recipes/java/migrate/upgradetojava17); MigrationBench paper baseline arXiv:2505.09569)
+2. If `pom.xml` mentions Spring Boot / Spring Framework:
+   `org.openrewrite.java.spring.boot3.UpgradeSpringBoot_3_3`
+   ([migrate to Spring 3 guide](https://docs.openrewrite.org/running-recipes/popular-recipe-guides/migrate-to-spring-3))
+
+Override with a single recipe id or a comma-separated list.
+
+Disk before/after comparison **ignores** `target/`, `.git`, IDE junk — so Maven build
+output cannot mark a workspace `changed`.
 
 ```bash
 migbench-rewrite --run-dir runs/<run_id>
-# equivalent recipe override:
 migbench-rewrite --run-dir runs/<run_id> \
   --recipe org.openrewrite.java.migrate.UpgradeToJava17
 ```
 
-Under the hood the adapter runs (from each workspace):
+Under the hood (example Spring stack):
 
 ```bash
-mvn -B org.openrewrite.maven:rewrite-maven-plugin:run \
-  -Drewrite.activeRecipes=org.openrewrite.java.migrate.UpgradeToJava17 \
-  -Drewrite.recipeArtifactCoordinates=org.openrewrite.recipe:rewrite-migrate-java:RELEASE
+mvn -B org.openrewrite.maven:rewrite-maven-plugin:6.45.0:run \
+  -Drewrite.activeRecipes=org.openrewrite.java.migrate.UpgradeToJava17,org.openrewrite.java.spring.boot3.UpgradeSpringBoot_3_3 \
+  -Drewrite.recipeArtifactCoordinates=org.openrewrite.recipe:rewrite-migrate-java:3.41.0,org.openrewrite.recipe:rewrite-spring:6.36.0
 ```
 
 Requires Maven on `PATH`. Not used by `MIGBENCH_OFFLINE=1` pytest.
@@ -87,8 +104,8 @@ Requires Maven on `PATH`. Not used by `MIGBENCH_OFFLINE=1` pytest.
 ## Observer (feat-observer)
 
 Deterministic post-rewrite **analysis/check** of each workspace. Emits findings
-and evidence refs. **observer ≠ eval** — this is not the MigrationBench oracle
-(min/max r1–r5). Ledger and oracle eval come later.
+and evidence refs. **observer ≠ MigrationBench eval** — local analysis only;
+official scoring is external ([docs/external-eval.md](docs/external-eval.md)).
 
 ```bash
 migbench-observe --run-dir runs/<run_id>
@@ -101,19 +118,19 @@ from migbench_pipeline.observer.core import observe_run
 report = observe_run(Path("runs/<run_id>"))
 ```
 
-Artifact: `observer_report.json`. Default checks: `workspace_present`,
-`rewrite_diff_present`. Does not require or read `eval_report.json`.
+Per-repo artifact: `<instance_id>/observe.json`. Default checks:
+`workspace_present`, `rewrite_diff_present`.
 
 ## Ledger (feat-ledger)
 
-Durable per-instance record from **observer** evidence (before eval).
+Durable per-instance record from **observer** evidence (before residual).
 
 ```bash
 migbench-ledger --run-dir runs/<run_id>
 ```
 
-Artifact: `ledger.json` (`passed` iff observer status was `ok`; findings/error
-passthrough; evidence refs). Does not read `eval_report.json`.
+Per-repo artifact: `<instance_id>/ledger.json` (`passed` iff observe status was
+`ok`; findings/error passthrough; evidence refs).
 
 ## Residual (feat-residual)
 
@@ -124,71 +141,24 @@ ledger findings (warning/error) and process failures. Does not execute with LLM.
 migbench-residual --run-dir runs/<run_id>
 ```
 
-Artifact: `residual_graph.json` with `nodes` + `edges` (dependency-aware enough
-to order process failures before findings within an instance).
+Per-repo artifact: `<instance_id>/residual_graph.json` (`nodes` + `edges`).
+Root keeps only `summary.json`.
 
-## Eval (feat-eval)
+## Eval (external)
 
-Evaluate each workspace against MigrationBench dual success bars
-([arXiv:2505.09569](https://arxiv.org/abs/2505.09569)):
+Pipeline **ends at residual**. Do not treat any in-repo oracle as the
+MigrationBench leaderboard score.
 
-| Bar | Criteria |
-|---|---|
-| **minimal** | `build_and_test`, `class_major_version`, `test_methods_invariant`, `test_count_non_decreasing` (r1–r4) |
-| **maximal** | minimal + `dependency_latest_major` (r1–r5) |
-
-`maximal_passed` implies `minimal_passed`. Criterion failure is reported as data
-(`minimal_passed`/`maximal_passed` false with `error=null`); process failures
-set `error` non-null and force CLI exit 1.
-
-Integrity preflight (manifest/workspaces) runs before the oracle. Eval reads
-**only** `ingest_manifest.json` (does not open `rewrite_result.json`).
-
-### Offline / tests
-
-Unit tests inject a stub `EvalOracle` (no Maven, no network):
+1. Export predictions:
 
 ```bash
-MIGBENCH_OFFLINE=1 pytest -q
+MIGBENCH_MB_ROOT=/path/to/MigrationBench ./scripts/run-external-eval.sh runs/<run_id>
 ```
 
-```python
-from pathlib import Path
-from migbench_pipeline.eval.core import eval_run
+Writes `eval/run_eval.log` + `eval/<repo>.json` (failure details). Full steps:
+[docs/external-eval.md](docs/external-eval.md).
 
-report = eval_run(Path("runs/<run_id>"), target_java=17, oracle=stub)
-```
-
-Artifact: `eval_report.json` under the run directory.
-
-### Production adapter (MavenMigrationBenchOracle)
-
-CLI default:
-`migbench_pipeline.eval.adapters.maven_migrationbench.MavenMigrationBenchOracle`.
-
-Deterministic approximations of MigrationBench r1–r5 (not bit-identical to
-Amazon’s unpublished scorer):
-
-| Criterion | Behavior |
-|---|---|
-| `build_and_test` | `mvn -B test` in the workspace |
-| `class_major_version` | All `target/classes/**/*.class` majors ≥ target Java |
-| `test_methods_invariant` | Baseline `@Test` methods ⊆ workspace (source scan) |
-| `test_count_non_decreasing` | Workspace test count ≥ baseline |
-| `dependency_latest_major` | `versions-maven-plugin:display-dependency-updates`; fail if major bumps reported |
-
-Baseline trees are written at ingest under
-`runs/<run_id>/artifacts/baseline/<instance_id>/` (pristine copy; rewrite must
-not touch them). Missing Maven or missing baseline is a per-workspace
-**process** failure (`error` set, CLI exit 1). Criterion-only fails keep
-`error=null`.
-
-```bash
-migbench-eval --run-dir runs/<run_id>
-migbench-eval --run-dir runs/<run_id> --target-java 17
-```
-
-Eval is a **late** stage (after observer + ledger + residual). It does not author the pre-eval ledger.
+Datasets: [HF MigrationBench](https://huggingface.co/collections/AmazonScience/migrationbench-68125452fc21a4564b92b6c3).
 
 ## Sandbox + real run (v0.1) — Podman
 
@@ -223,29 +193,37 @@ MIGBENCH_FETCH_COUNT=1 MIGBENCH_VERBOSE=1 \
 ```
 
 `scripts/container-pipeline.sh` (container entrypoint) fetches HF-selected repos into
-the `migbench-bench` volume, then runs ingest→rewrite→observe→ledger→residual→eval.
+the `migbench-bench` volume, then runs ingest→rewrite→observe→ledger→residual.
 Maven lines stream as `[mvn]`; stages print elapsed seconds. Do **not** run
-`fetch-bench.sh` / `mvn` on the host for real runs.
+`fetch-bench.sh` / `mvn` on the host for real runs. Official eval is external
+([docs/external-eval.md](docs/external-eval.md)).
 
 ### Run layout (timestamp + app version)
 
 Default `run_id` is `{UTC}Z-v{app_version}`, e.g. `20260804T125130Z-v0.1.0`
-(override with `MIGBENCH_RUN_ID`). Each run directory keeps **full logs**:
+(override with `MIGBENCH_RUN_ID`). Stage artifacts and logs are **per repo**:
 
 ```text
 runs/<timestamp>-v<version>/
-  run_meta.json          # version, timestamps, stage exits, log index
-  logs/pipeline.log      # entire pipeline console
-  logs/stages/*.log      # per-stage stdout+stderr (ingest, rewrite, …)
-  logs/maven/*.log       # every Maven invocation (rewrite + oracle)
-  ingest_manifest.json
-  rewrite_result.json
-  observer_report.json
-  ledger.json
-  residual_graph.json
-  eval_report.json
-  artifacts/baseline/…
-  workspaces/…
+  summary.json            # thin pipeline rollup only
+  eval/                   # external Amazon MigrationBench scoring
+    predictions.json
+    run_eval.log          # one log for the batch
+    summary.json
+    <owner>__<repo>.json  # per-repo success + failure_reasons
+
+  <owner>__<repo>/        # everything for that instance
+    workspace/
+    baseline/
+    logs/
+      stages/             # ingest, rewrite, observe, ledger, residual
+      maven/              # OpenRewrite / Maven streams
+    artifacts/rewrite.diff
+    ingest.json
+    rewrite.json
+    observe.json
+    ledger.json
+    residual_graph.json
 ```
 
 Environment:
@@ -256,7 +234,7 @@ Environment:
 | `MIGBENCH_FETCH_COUNT` | How many catalog rows to materialize when ids unset (default `1` in compose) |
 | `MIGBENCH_MAX_INSTANCES` | Cap when auto-picking run instances (default `1` in compose) |
 | `MIGBENCH_RUN_ID` | Optional fixed run id (default: timestamp + `v` + app version) |
-| `MIGBENCH_VERBOSE` | `1` (default) streams Maven to console; always written to `logs/maven/` |
-| `MIGBENCH_LOG_DIR` | Set automatically by `sandbox-run.sh` to `runs/<id>/logs` |
+| `MIGBENCH_VERBOSE` | `1` (default) streams Maven to console; always written to `<repo>/logs/maven/` |
+| `MIGBENCH_LOG_DIR` | Set per repo during rewrite (Maven logs under that package) |
 
-Artifacts land under `./runs/<run_id>/` including `eval_report.json` and `logs/`.
+Artifacts land under `./runs/<run_id>/<repo>/` plus root `summary.json`.

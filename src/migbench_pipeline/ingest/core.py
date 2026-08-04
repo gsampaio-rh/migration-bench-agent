@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +14,15 @@ from migbench_pipeline.ingest.fixtures import (
     list_bundle_files,
     resolve_instance_dir,
 )
+from migbench_pipeline.run_layout import (
+    INGEST_NAME,
+    baseline_dir,
+    repo_artifacts_dir,
+    repo_logs_dir,
+    workspace_dir,
+    write_repo_json,
+    write_summary,
+)
 
 
 def ingest_instances(
@@ -24,10 +32,10 @@ def ingest_instances(
     fixtures_dir: Path,
     run_id: str | None = None,
 ) -> dict[str, Any]:
-    """Materialize instances into a new run and write ingest_manifest.json.
+    """Materialize instances into per-repo packages under a new run.
 
-    Missing ``runs_root`` is created (including parents). Failures leave no
-    success manifest for the attempted run.
+    Writes ``<instance_id>/ingest.json`` and a thin root ``summary.json``.
+    Failures leave no success artifacts for the attempted run.
     """
     _validate_instance_ids(instance_ids)
     fixtures_dir = fixtures_dir.resolve()
@@ -45,7 +53,6 @@ def ingest_instances(
             "(refusing to overwrite; choose a new run_id)"
         )
 
-    # Resolve all fixtures before creating the run directory.
     bundles: list[tuple[str, Path, list[Path]]] = []
     for instance_id in instance_ids:
         instance_dir = resolve_instance_dir(fixtures_dir, instance_id)
@@ -53,35 +60,52 @@ def ingest_instances(
 
     run_dir.mkdir(parents=False, exist_ok=False)
     workspaces: list[dict[str, str]] = []
+    created_at = datetime.now(timezone.utc).isoformat()
     try:
         for instance_id, instance_dir, relative_files in bundles:
-            workspace = run_dir / "workspaces" / instance_id
-            baseline = run_dir / "artifacts" / "baseline" / instance_id
+            workspace = workspace_dir(run_dir, instance_id)
+            baseline = baseline_dir(run_dir, instance_id)
             workspace.mkdir(parents=True, exist_ok=False)
             baseline.mkdir(parents=True, exist_ok=False)
+            repo_logs_dir(run_dir, instance_id).mkdir(parents=True, exist_ok=True)
+            repo_artifacts_dir(run_dir, instance_id).mkdir(parents=True, exist_ok=True)
             for relative in relative_files:
                 source = instance_dir / relative
                 for destination_root in (workspace, baseline):
                     destination = destination_root / relative
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(source, destination)
+            workspace_path = str(workspace.resolve())
+            write_repo_json(
+                run_dir,
+                instance_id,
+                INGEST_NAME,
+                {
+                    "run_id": resolved_run_id,
+                    "instance_id": instance_id,
+                    "dataset_id": DATASET_ID,
+                    "workspace_path": workspace_path,
+                    "created_at": created_at,
+                },
+            )
             workspaces.append(
-                {"instance_id": instance_id, "path": str(workspace.resolve())}
+                {"instance_id": instance_id, "path": workspace_path}
             )
 
-        manifest = {
+        summary = write_summary(
+            run_dir,
+            run_id=resolved_run_id,
+            extra={"dataset_id": DATASET_ID, "stage": "ingest"},
+        )
+        # Return shape kept for callers/tests: run metadata + workspace paths.
+        return {
             "run_id": resolved_run_id,
             "dataset_id": DATASET_ID,
             "instance_ids": list(instance_ids),
             "workspaces": workspaces,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": created_at,
+            "summary": summary,
         }
-        manifest_path = run_dir / "ingest_manifest.json"
-        manifest_path.write_text(
-            json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-            encoding="utf-8",
-        )
-        return manifest
     except Exception:
         if run_dir.exists():
             shutil.rmtree(run_dir)

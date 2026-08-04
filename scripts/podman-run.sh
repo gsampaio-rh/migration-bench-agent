@@ -29,7 +29,7 @@ podman build -f Containerfile -t "$IMAGE" .
 podman volume create migbench-m2 >/dev/null 2>&1 || true
 podman volume create migbench-bench >/dev/null 2>&1 || true
 
-echo "[podman-run] starting pipeline container (fetch + ingest→…→eval)…"
+echo "[podman-run] starting pipeline container (fetch + ingest→…→residual)…"
 exec podman run --rm -it \
   --name "migbench-pipeline-$$" \
   -e MIGBENCH_RUNS_ROOT=/workspace/runs \

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
+
+from migbench_pipeline.run_layout import REWRITE_NAME, read_repo_json, rewrite_diff_rel
 
 
 class WorkspacePresentCheck:
@@ -15,12 +16,11 @@ class WorkspacePresentCheck:
     def run(
         self, workspace_path: Path, *, instance_id: str
     ) -> list[dict[str, Any]]:
-        # Missing directories are handled as status=failed before checks run.
         return []
 
 
 class RewriteDiffPresentCheck:
-    """Observe rewrite diff evidence relative to rewrite_result.json (if any)."""
+    """Observe rewrite diff evidence from per-repo ``rewrite.json``."""
 
     check_id = "rewrite_diff_present"
 
@@ -30,31 +30,19 @@ class RewriteDiffPresentCheck:
     def run(
         self, workspace_path: Path, *, instance_id: str
     ) -> list[dict[str, Any]]:
-        rewrite_path = self._run_dir / "rewrite_result.json"
-        rewrite = _load_rewrite_result(rewrite_path)
+        rewrite = read_repo_json(self._run_dir, instance_id, REWRITE_NAME)
         if rewrite is None:
             return [
                 {
                     "check_id": self.check_id,
                     "severity": "info",
-                    "message": "rewrite_result.json not recorded for this run",
+                    "message": "rewrite.json not recorded for this repo",
                     "evidence_path": None,
                 }
             ]
 
-        entry = _find_workspace(rewrite, instance_id)
-        if entry is None:
-            return [
-                {
-                    "check_id": self.check_id,
-                    "severity": "info",
-                    "message": f"no rewrite_result entry for {instance_id}",
-                    "evidence_path": None,
-                }
-            ]
-
-        status = entry.get("status")
-        diff_rel = f"artifacts/rewrite/{instance_id}.diff"
+        status = rewrite.get("status")
+        diff_rel = rewrite_diff_rel(instance_id)
         diff_exists = (self._run_dir / diff_rel).is_file()
 
         if status == "changed":
@@ -76,33 +64,8 @@ class RewriteDiffPresentCheck:
                 }
             ]
 
-        # unchanged, failed, or diff_path null → no finding from this check
         return []
 
 
-def _load_rewrite_result(path: Path) -> dict[str, Any] | None:
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    return data
-
-
-def _find_workspace(
-    rewrite: dict[str, Any], instance_id: str
-) -> dict[str, Any] | None:
-    workspaces = rewrite.get("workspaces")
-    if not isinstance(workspaces, list):
-        return None
-    for item in workspaces:
-        if isinstance(item, dict) and item.get("instance_id") == instance_id:
-            return item
-    return None
-
-
-def default_checks(run_dir: Path) -> list[WorkspacePresentCheck | RewriteDiffPresentCheck]:
+def default_checks(run_dir: Path) -> list[Any]:
     return [WorkspacePresentCheck(), RewriteDiffPresentCheck(run_dir)]

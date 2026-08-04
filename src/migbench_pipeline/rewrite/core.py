@@ -2,19 +2,36 @@
 
 from __future__ import annotations
 
-import json
+import os
 from datetime import datetime, timezone
 from difflib import unified_diff
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from migbench_pipeline.rewrite.errors import RewriteError
 from migbench_pipeline.rewrite.runner import RewriteRunner, RunnerResult
+from migbench_pipeline.run_layout import (
+    INGEST_NAME,
+    REWRITE_NAME,
+    read_repo_json,
+    repo_logs_dir,
+    rewrite_diff_rel,
+    select_instance_ids,
+    write_repo_json,
+    write_summary,
+)
 
 DEFAULT_RECIPE_ID = "org.openrewrite.java.migrate.UpgradeToJava17"
-MANIFEST_NAME = "ingest_manifest.json"
-RESULT_NAME = "rewrite_result.json"
-DIFF_REL_PREFIX = "artifacts/rewrite"
+_IGNORED_PATH_PARTS = frozenset(
+    {
+        "target",
+        ".git",
+        ".idea",
+        ".settings",
+        "node_modules",
+        "__pycache__",
+    }
+)
 
 
 def rewrite_run(
@@ -22,90 +39,65 @@ def rewrite_run(
     *,
     recipe_id: str = DEFAULT_RECIPE_ID,
     runner: RewriteRunner,
+    instance_ids: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Apply ``recipe_id`` to each workspace in an ingest run.
+    """Apply ``recipe_id`` to each per-repo workspace.
 
-    Always writes ``rewrite_result.json`` when a valid manifest is processed.
-    Overwrites any prior result and per-workspace diffs.
+    Writes only ``<instance_id>/rewrite.json`` (+ diff under artifacts/).
+    Updates root ``summary.json``.
     """
     run_dir = run_dir.resolve()
-    manifest = _load_manifest(run_dir)
-    workspaces = manifest.get("workspaces")
-    if not isinstance(workspaces, list) or not workspaces:
-        raise RewriteError("ingest_manifest.json workspaces must be a non-empty list")
+    if not run_dir.is_dir():
+        raise RewriteError(f"run directory does not exist: {run_dir}")
 
-    run_id = manifest.get("run_id")
-    if not isinstance(run_id, str) or not run_id:
-        raise RewriteError("ingest_manifest.json missing run_id")
+    try:
+        selected_ids = select_instance_ids(run_dir, instance_ids)
+    except KeyError as exc:
+        raise RewriteError(f"unknown instance_id: {exc.args[0]}") from exc
+    if not selected_ids:
+        raise RewriteError("no repo packages with workspace/ found under run directory")
 
+    run_id = _resolve_run_id(run_dir, selected_ids)
     results: list[dict[str, Any]] = []
-    for entry in workspaces:
-        results.append(_process_workspace(run_dir, entry, recipe_id, runner))
+    for instance_id in selected_ids:
+        item = _process_instance(run_dir, instance_id, recipe_id, runner)
+        results.append(item)
+        write_repo_json(run_dir, instance_id, REWRITE_NAME, item)
 
-    result = {
+    write_summary(
+        run_dir,
+        run_id=run_id,
+        extra={"recipe_id": recipe_id, "stage": "rewrite"},
+    )
+    return {
         "run_id": run_id,
         "recipe_id": recipe_id,
         "workspaces": results,
         "completed_at": datetime.now(timezone.utc).isoformat(),
     }
-    result_path = run_dir / RESULT_NAME
-    result_path.write_text(
-        json.dumps(result, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    return result
 
 
-def _load_manifest(run_dir: Path) -> dict[str, Any]:
-    if not run_dir.is_dir():
-        raise RewriteError(f"run directory does not exist: {run_dir}")
-    manifest_path = run_dir / MANIFEST_NAME
-    if not manifest_path.is_file():
-        raise RewriteError(f"missing {MANIFEST_NAME} in {run_dir}")
-    try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise RewriteError(f"invalid {MANIFEST_NAME}: {exc}") from exc
-    if not isinstance(data, dict):
-        raise RewriteError(f"{MANIFEST_NAME} must be a JSON object")
-    return data
+def _resolve_run_id(run_dir: Path, instance_ids: list[str]) -> str:
+    for instance_id in instance_ids:
+        ingest = read_repo_json(run_dir, instance_id, INGEST_NAME)
+        if ingest and isinstance(ingest.get("run_id"), str) and ingest["run_id"]:
+            return ingest["run_id"]
+    return run_dir.name
 
 
-def _process_workspace(
+def _process_instance(
     run_dir: Path,
-    entry: Any,
+    instance_id: str,
     recipe_id: str,
     runner: RewriteRunner,
 ) -> dict[str, Any]:
-    if not isinstance(entry, dict):
-        return {
-            "instance_id": "<invalid>",
-            "workspace_path": "",
-            "status": "failed",
-            "diff_path": None,
-            "error": "workspace entry must be an object",
-        }
+    ingest = read_repo_json(run_dir, instance_id, INGEST_NAME) or {}
+    workspace_path_raw = ingest.get("workspace_path")
+    if isinstance(workspace_path_raw, str) and workspace_path_raw:
+        workspace_path = Path(workspace_path_raw)
+    else:
+        workspace_path = run_dir / instance_id / "workspace"
 
-    instance_id = entry.get("instance_id")
-    workspace_path_raw = entry.get("path")
-    if not isinstance(instance_id, str) or not instance_id:
-        return {
-            "instance_id": str(instance_id),
-            "workspace_path": str(workspace_path_raw or ""),
-            "status": "failed",
-            "diff_path": None,
-            "error": "workspace entry missing instance_id",
-        }
-    if not isinstance(workspace_path_raw, str) or not workspace_path_raw:
-        return {
-            "instance_id": instance_id,
-            "workspace_path": "",
-            "status": "failed",
-            "diff_path": None,
-            "error": "workspace entry missing path",
-        }
-
-    workspace_path = Path(workspace_path_raw)
     if not workspace_path.is_dir():
         return {
             "instance_id": instance_id,
@@ -116,16 +108,26 @@ def _process_workspace(
         }
 
     before = _snapshot_files(workspace_path)
+    repo_log = repo_logs_dir(run_dir, instance_id)
+    repo_log.mkdir(parents=True, exist_ok=True)
+    previous_log_dir = os.environ.get("MIGBENCH_LOG_DIR")
+    os.environ["MIGBENCH_LOG_DIR"] = str(repo_log)
     try:
-        outcome = runner.run(workspace_path, recipe_id)
-    except Exception as exc:  # noqa: BLE001 — per-workspace isolation
-        return {
-            "instance_id": instance_id,
-            "workspace_path": str(workspace_path),
-            "status": "failed",
-            "diff_path": None,
-            "error": str(exc),
-        }
+        try:
+            outcome = runner.run(workspace_path, recipe_id)
+        except Exception as exc:  # noqa: BLE001 — per-workspace isolation
+            return {
+                "instance_id": instance_id,
+                "workspace_path": str(workspace_path),
+                "status": "failed",
+                "diff_path": None,
+                "error": str(exc),
+            }
+    finally:
+        if previous_log_dir is None:
+            os.environ.pop("MIGBENCH_LOG_DIR", None)
+        else:
+            os.environ["MIGBENCH_LOG_DIR"] = previous_log_dir
 
     if not isinstance(outcome, RunnerResult):
         return {
@@ -147,7 +149,7 @@ def _process_workspace(
 
     after = _snapshot_files(workspace_path)
     diff_text = _build_unified_diff(before, after)
-    diff_rel = f"{DIFF_REL_PREFIX}/{instance_id}.diff"
+    diff_rel = rewrite_diff_rel(instance_id)
     diff_abs = run_dir / diff_rel
 
     if diff_text:
@@ -172,12 +174,19 @@ def _process_workspace(
     }
 
 
+def _is_ignored_relative(relative: str) -> bool:
+    return any(part in _IGNORED_PATH_PARTS for part in Path(relative).parts)
+
+
 def _snapshot_files(workspace: Path) -> dict[str, str]:
     snapshot: dict[str, str] = {}
     for path in sorted(workspace.rglob("*")):
-        if path.is_file():
-            relative = str(path.relative_to(workspace))
-            snapshot[relative] = path.read_text(encoding="utf-8", errors="replace")
+        if not path.is_file():
+            continue
+        relative = str(path.relative_to(workspace))
+        if _is_ignored_relative(relative):
+            continue
+        snapshot[relative] = path.read_text(encoding="utf-8", errors="replace")
     return snapshot
 
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
@@ -10,9 +9,15 @@ from typing import Any, Sequence
 from migbench_pipeline.observer.checks import default_checks
 from migbench_pipeline.observer.errors import ObserveError
 from migbench_pipeline.observer.runner import CheckRunner
+from migbench_pipeline.run_layout import (
+    INGEST_NAME,
+    OBSERVE_NAME,
+    read_repo_json,
+    select_instance_ids,
+    write_repo_json,
+    write_summary,
+)
 
-MANIFEST_NAME = "ingest_manifest.json"
-REPORT_NAME = "observer_report.json"
 FINDING_KEYS = {"check_id", "severity", "message", "evidence_path"}
 WORKSPACE_KEYS = {"instance_id", "workspace_path", "status", "findings", "error"}
 SEVERITIES = {"info", "warning", "error"}
@@ -22,81 +27,62 @@ def observe_run(
     run_dir: Path,
     *,
     checks: Sequence[CheckRunner] | None = None,
+    instance_ids: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Observe post-rewrite workspaces and write ``observer_report.json``.
+    """Observe each per-repo workspace; write only ``<id>/observe.json``.
 
-    Does not read ``eval_report.json``. Overwrites any prior observer report.
+    Updates root ``summary.json``.
     """
     run_dir = run_dir.resolve()
-    manifest = _load_manifest(run_dir)
-    workspaces = manifest["workspaces"]
-    run_id = manifest["run_id"]
+    if not run_dir.is_dir():
+        raise ObserveError(f"run directory does not exist: {run_dir}")
 
+    try:
+        selected_ids = select_instance_ids(run_dir, instance_ids)
+    except KeyError as exc:
+        raise ObserveError(f"unknown instance_id: {exc.args[0]}") from exc
+    if not selected_ids:
+        raise ObserveError("no repo packages with workspace/ found under run directory")
+
+    run_id = _resolve_run_id(run_dir, selected_ids)
     active_checks: Sequence[CheckRunner] = (
         list(checks) if checks is not None else default_checks(run_dir)
     )
     checks_run = [check.check_id for check in active_checks]
 
     results: list[dict[str, Any]] = []
-    for entry in workspaces:
-        results.append(_process_workspace(entry, active_checks))
+    for instance_id in selected_ids:
+        item = _process_instance(run_dir, instance_id, active_checks)
+        results.append(item)
+        write_repo_json(run_dir, instance_id, OBSERVE_NAME, item)
 
-    report = {
+    write_summary(run_dir, run_id=run_id, extra={"stage": "observe"})
+    return {
         "run_id": run_id,
         "workspaces": results,
         "checks_run": checks_run,
         "completed_at": datetime.now(timezone.utc).isoformat(),
     }
-    report_path = run_dir / REPORT_NAME
-    report_path.write_text(
-        json.dumps(report, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    return json.loads(report_path.read_text(encoding="utf-8"))
 
 
-def _load_manifest(run_dir: Path) -> dict[str, Any]:
-    if not run_dir.is_dir():
-        raise ObserveError(f"run directory does not exist: {run_dir}")
-    manifest_path = run_dir / MANIFEST_NAME
-    if not manifest_path.is_file():
-        raise ObserveError(f"missing {MANIFEST_NAME} in {run_dir}")
-    try:
-        data = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ObserveError(f"invalid {MANIFEST_NAME}: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ObserveError(f"{MANIFEST_NAME} must be a JSON object")
-
-    workspaces = data.get("workspaces")
-    if not isinstance(workspaces, list) or not workspaces:
-        raise ObserveError("ingest_manifest.json workspaces must be a non-empty list")
-
-    run_id = data.get("run_id")
-    if not isinstance(run_id, str) or not run_id:
-        raise ObserveError("ingest_manifest.json missing run_id")
-
-    return {"run_id": run_id, "workspaces": workspaces}
+def _resolve_run_id(run_dir: Path, instance_ids: list[str]) -> str:
+    for instance_id in instance_ids:
+        ingest = read_repo_json(run_dir, instance_id, INGEST_NAME)
+        if ingest and isinstance(ingest.get("run_id"), str) and ingest["run_id"]:
+            return ingest["run_id"]
+    return run_dir.name
 
 
-def _process_workspace(
-    entry: Any, checks: Sequence[CheckRunner]
+def _process_instance(
+    run_dir: Path, instance_id: str, checks: Sequence[CheckRunner]
 ) -> dict[str, Any]:
-    if not isinstance(entry, dict):
-        return _failed("<invalid>", "", "workspace entry must be an object")
+    ingest = read_repo_json(run_dir, instance_id, INGEST_NAME) or {}
+    workspace_path_raw = ingest.get("workspace_path")
+    if isinstance(workspace_path_raw, str) and workspace_path_raw:
+        workspace_path = Path(workspace_path_raw)
+    else:
+        workspace_path = run_dir / instance_id / "workspace"
 
-    instance_id = entry.get("instance_id")
-    workspace_path_raw = entry.get("path")
-    if not isinstance(instance_id, str) or not instance_id:
-        return _failed(
-            str(instance_id),
-            str(workspace_path_raw or ""),
-            "workspace entry missing instance_id",
-        )
-    if not isinstance(workspace_path_raw, str) or not workspace_path_raw:
-        return _failed(instance_id, "", "workspace entry missing path")
-
-    workspace_path = Path(workspace_path_raw)
     if not workspace_path.is_dir():
         return _failed(
             instance_id,
@@ -150,7 +136,9 @@ def _normalize_findings(
             raise ObserveError(f"invalid severity from check {check_id}")
         if not isinstance(item["message"], str):
             raise ObserveError(f"invalid message from check {check_id}")
-        if item["evidence_path"] is not None and not isinstance(item["evidence_path"], str):
+        if item["evidence_path"] is not None and not isinstance(
+            item["evidence_path"], str
+        ):
             raise ObserveError(f"invalid evidence_path from check {check_id}")
         normalized.append(item)
     return normalized

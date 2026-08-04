@@ -43,7 +43,12 @@ class SelectiveFailStubRunner:
         self._mutator = MutatingStubRunner()
 
     def run(self, workspace_path: Path, recipe_id: str) -> RunnerResult:
-        if workspace_path.name == self._fail_id:
+        instance_id = (
+            workspace_path.parent.name
+            if workspace_path.name == "workspace"
+            else workspace_path.name
+        )
+        if instance_id == self._fail_id:
             return RunnerResult(status="failed", error=f"boom:{self._fail_id}")
         return self._mutator.run(workspace_path, recipe_id)
 
@@ -73,8 +78,8 @@ def test_rewrite_run_changed_writes_diff_and_result(
     entry = result["workspaces"][0]
     assert entry["status"] == "changed"
     assert entry["error"] is None
-    assert entry["diff_path"] == "artifacts/rewrite/known-alpha.diff"
-    assert entry["workspace_path"].endswith("known-alpha")
+    assert entry["diff_path"] == "known-alpha/artifacts/rewrite.diff"
+    assert entry["workspace_path"].endswith("known-alpha/workspace")
 
     diff_path = run_dir / entry["diff_path"]
     assert diff_path.is_file()
@@ -82,10 +87,10 @@ def test_rewrite_run_changed_writes_diff_and_result(
     assert diff_text.strip()
     assert "---" in diff_text or diff_text.startswith("---")
     assert "+++" in diff_text
-    assert "17" in (run_dir / "workspaces" / "known-alpha" / "pom.xml").read_text()
+    assert "17" in (run_dir / "known-alpha" / "workspace" / "pom.xml").read_text()
 
-    on_disk = json.loads((run_dir / "rewrite_result.json").read_text(encoding="utf-8"))
-    assert on_disk["workspaces"][0]["status"] == "changed"
+    on_disk = json.loads((run_dir / "known-alpha" / "rewrite.json").read_text(encoding="utf-8"))
+    assert on_disk["status"] == "changed"
 
 
 def test_rewrite_unchanged_no_diff(fixtures_dir: Path, runs_root: Path) -> None:
@@ -93,7 +98,7 @@ def test_rewrite_unchanged_no_diff(fixtures_dir: Path, runs_root: Path) -> None:
     result = rewrite_run(run_dir, runner=UnchangedStubRunner())
     assert result["workspaces"][0]["status"] == "unchanged"
     assert result["workspaces"][0]["diff_path"] is None
-    assert not (run_dir / "artifacts" / "rewrite" / "known-alpha.diff").exists()
+    assert not (run_dir / "known-alpha" / "artifacts" / "rewrite.diff").exists()
     assert rewrite_main(["--run-dir", str(run_dir)], runner=UnchangedStubRunner()) == 0
 
 
@@ -108,7 +113,7 @@ def test_multi_workspace_partial_failure(fixtures_dir: Path, runs_root: Path) ->
     assert by_id["known-alpha"]["status"] == "changed"
     assert by_id["known-beta"]["status"] == "failed"
     assert "boom:known-beta" in (by_id["known-beta"]["error"] or "")
-    assert (run_dir / "rewrite_result.json").is_file()
+    assert (run_dir / "known-alpha" / "rewrite.json").is_file()
     assert (
         rewrite_main(
             ["--run-dir", str(run_dir)],
@@ -121,45 +126,40 @@ def test_multi_workspace_partial_failure(fixtures_dir: Path, runs_root: Path) ->
 def test_missing_manifest_no_result(tmp_path: Path) -> None:
     run_dir = tmp_path / "empty-run"
     run_dir.mkdir()
-    with pytest.raises(RewriteError, match="missing ingest_manifest"):
+    with pytest.raises(RewriteError, match="no repo packages"):
         rewrite_run(run_dir, runner=UnchangedStubRunner())
-    assert not (run_dir / "rewrite_result.json").exists()
+    assert not (run_dir / "known-alpha" / "rewrite.json").exists()
     assert rewrite_main(["--run-dir", str(run_dir)], runner=UnchangedStubRunner()) == 1
 
 
 def test_empty_workspaces_no_result(tmp_path: Path) -> None:
     run_dir = tmp_path / "empty-ws"
     run_dir.mkdir()
-    (run_dir / "ingest_manifest.json").write_text(
-        json.dumps(
-            {
-                "run_id": "x",
-                "dataset_id": "AmazonScience/migration-bench-java-selected",
-                "instance_ids": [],
-                "workspaces": [],
-                "created_at": "2026-01-01T00:00:00+00:00",
-            }
-        ),
-        encoding="utf-8",
-    )
-    with pytest.raises(RewriteError, match="non-empty"):
+    with pytest.raises(RewriteError, match="no repo packages"):
         rewrite_run(run_dir, runner=UnchangedStubRunner())
-    assert not (run_dir / "rewrite_result.json").exists()
+    assert not (run_dir / "known-alpha" / "rewrite.json").exists()
 
 
 def test_missing_workspace_path_recorded_failed(
     fixtures_dir: Path, runs_root: Path
 ) -> None:
+    import shutil
+
     run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "rw-missing-ws")
-    manifest_path = run_dir / "ingest_manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["workspaces"][0]["path"] = str(run_dir / "workspaces" / "gone")
-    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    ingest_path = run_dir / "known-alpha" / "ingest.json"
+    ingest = json.loads(ingest_path.read_text(encoding="utf-8"))
+    ingest["workspace_path"] = str(run_dir / "gone")
+    ingest_path.write_text(json.dumps(ingest), encoding="utf-8")
+    shutil.rmtree(run_dir / "known-alpha" / "workspace")
+    (run_dir / "known-alpha" / "workspace").mkdir()
+    # Keep package discoverable but point ingest at a missing path.
+    ingest["workspace_path"] = str(run_dir / "gone")
+    ingest_path.write_text(json.dumps(ingest), encoding="utf-8")
 
     result = rewrite_run(run_dir, runner=MutatingStubRunner())
     assert result["workspaces"][0]["status"] == "failed"
     assert "does not exist" in (result["workspaces"][0]["error"] or "")
-    assert (run_dir / "rewrite_result.json").is_file()
+    assert (run_dir / "known-alpha" / "rewrite.json").is_file()
     assert rewrite_main(["--run-dir", str(run_dir)], runner=MutatingStubRunner()) == 1
 
 
@@ -169,11 +169,11 @@ def test_rerun_overwrites_result_and_diff(
     run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "rw-rerun")
     first = rewrite_run(run_dir, runner=MutatingStubRunner())
     assert first["workspaces"][0]["status"] == "changed"
-    diff_path = run_dir / "artifacts" / "rewrite" / "known-alpha.diff"
+    diff_path = run_dir / "known-alpha" / "artifacts" / "rewrite.diff"
     first_diff = diff_path.read_text(encoding="utf-8")
 
     # Restore pom to 1.8 so a second mutating run produces a fresh diff.
-    pom = run_dir / "workspaces" / "known-alpha" / "pom.xml"
+    pom = run_dir / "known-alpha" / "workspace" / "pom.xml"
     pom.write_text(
         pom.read_text(encoding="utf-8")
         .replace(
@@ -186,18 +186,43 @@ def test_rerun_overwrites_result_and_diff(
         ),
         encoding="utf-8",
     )
-    (run_dir / "rewrite_result.json").write_text('{"stale": true}\n', encoding="utf-8")
+    (run_dir / "known-alpha" / "rewrite.json").write_text('{"stale": true}\n', encoding="utf-8")
     diff_path.write_text("stale-diff\n", encoding="utf-8")
 
     second = rewrite_run(run_dir, runner=MutatingStubRunner())
     assert second["workspaces"][0]["status"] == "changed"
-    on_disk = json.loads((run_dir / "rewrite_result.json").read_text(encoding="utf-8"))
+    on_disk = json.loads((run_dir / "known-alpha" / "rewrite.json").read_text(encoding="utf-8"))
     assert "stale" not in on_disk
-    assert on_disk["run_id"] == "rw-rerun"
+    assert on_disk["status"] == "changed"
+    assert on_disk["instance_id"] == "known-alpha"
     new_diff = diff_path.read_text(encoding="utf-8")
     assert new_diff != "stale-diff\n"
     assert "---" in new_diff
     assert new_diff == first_diff or "17" in new_diff
+
+
+class TargetNoiseStubRunner:
+    """Writes only under target/ — must not count as source change."""
+
+    def run(self, workspace_path: Path, recipe_id: str) -> RunnerResult:
+        noise = workspace_path / "target" / "classes" / "Noise.class"
+        noise.parent.mkdir(parents=True, exist_ok=True)
+        noise.write_bytes(b"\xca\xfe\xba\xbe" + b"\x00" * 12)
+        (workspace_path / "target" / "maven-status.txt").write_text(
+            "built\n", encoding="utf-8"
+        )
+        return RunnerResult(status="unchanged")
+
+
+def test_target_dir_noise_does_not_mark_changed(
+    fixtures_dir: Path, runs_root: Path
+) -> None:
+    run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "rw-target-noise")
+    result = rewrite_run(run_dir, runner=TargetNoiseStubRunner())
+    assert result["workspaces"][0]["status"] == "unchanged"
+    assert result["workspaces"][0]["diff_path"] is None
+    assert not (run_dir / "known-alpha" / "artifacts" / "rewrite.diff").exists()
+    assert (run_dir / "known-alpha" / "workspace" / "target" / "classes").is_dir()
 
 
 def test_cli_default_recipe_and_success_exit(
@@ -206,8 +231,9 @@ def test_cli_default_recipe_and_success_exit(
     run_dir = _make_run(fixtures_dir, runs_root, ["known-beta"], "rw-cli")
     code = rewrite_main(["--run-dir", str(run_dir)], runner=MutatingStubRunner())
     assert code == 0
-    result = json.loads((run_dir / "rewrite_result.json").read_text(encoding="utf-8"))
-    assert result["recipe_id"] == DEFAULT_RECIPE_ID
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary.get("recipe_id") == DEFAULT_RECIPE_ID
+    assert (run_dir / "known-beta" / "rewrite.json").is_file()
 
 
 def test_tests_do_not_import_maven_adapter() -> None:

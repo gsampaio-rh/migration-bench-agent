@@ -29,6 +29,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_RECIPE_ID,
         help=f"OpenRewrite recipe id (default: {DEFAULT_RECIPE_ID})",
     )
+    parser.add_argument(
+        "--instance-id",
+        dest="instance_ids",
+        action="append",
+        default=None,
+        help="Limit to one instance (repeatable). Default: all packages in run_dir.",
+    )
     return parser
 
 
@@ -50,6 +57,7 @@ def main(
             run_dir,
             recipe_id=args.recipe,
             runner=active_runner,
+            instance_ids=args.instance_ids,
         )
     except RewriteError as exc:
         print(f"rewrite error: {exc}", file=sys.stderr)

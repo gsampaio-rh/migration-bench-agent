@@ -1,80 +1,97 @@
-"""Emit residual_graph.json: remaining deterministic work units + dependencies."""
+"""Emit per-repo residual_graph.json: remaining deterministic work units."""
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from migbench_pipeline.residual.errors import ResidualError
+from migbench_pipeline.run_layout import (
+    INGEST_NAME,
+    LEDGER_NAME,
+    RESIDUAL_NAME,
+    read_repo_json,
+    select_instance_ids,
+    write_repo_json,
+    write_summary,
+)
 
-LEDGER_NAME = "ledger.json"
-GRAPH_NAME = "residual_graph.json"
 
+def residual_run(
+    run_dir: Path,
+    *,
+    instance_ids: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Build per-repo residual graphs from each ``ledger.json``.
 
-def residual_run(run_dir: Path) -> dict[str, Any]:
-    """Build residual task graph from ``ledger.json`` (observer-backed).
-
-    Nodes are remaining deterministic work units derived from ledger findings /
-    failures — not LLM work orders. Does not execute the graph.
+    Updates root ``summary.json``. Does not execute the graphs.
     """
     run_dir = run_dir.resolve()
     if not run_dir.is_dir():
         raise ResidualError(f"run directory does not exist: {run_dir}")
 
-    ledger = _load_ledger(run_dir / LEDGER_NAME)
-    run_id = ledger["run_id"]
-    entries = ledger["entries"]
+    try:
+        selected_ids = select_instance_ids(run_dir, instance_ids)
+    except KeyError as exc:
+        raise ResidualError(f"unknown instance_id: {exc.args[0]}") from exc
+    if not selected_ids:
+        raise ResidualError("no repo packages with workspace/ found under run directory")
 
-    nodes: list[dict[str, Any]] = []
-    edges: list[dict[str, str]] = []
+    run_id = _resolve_run_id(run_dir, selected_ids)
+    graphs: list[dict[str, Any]] = []
+    for instance_id in selected_ids:
+        ledger = read_repo_json(run_dir, instance_id, LEDGER_NAME)
+        if ledger is None:
+            raise ResidualError(f"missing {LEDGER_NAME} for {instance_id}")
+        graph = _graph_for_entry(run_id, ledger)
+        write_repo_json(run_dir, instance_id, RESIDUAL_NAME, graph)
+        graphs.append(graph)
 
-    for entry in entries:
-        instance_nodes = _nodes_for_entry(entry)
-        nodes.extend(instance_nodes)
-
-        # Within an instance: process-failure node (if any) precedes finding nodes.
-        failure_ids = [n["id"] for n in instance_nodes if n["kind"] == "process_failure"]
-        finding_ids = [n["id"] for n in instance_nodes if n["kind"] == "finding"]
-        for failure_id in failure_ids:
-            for finding_id in finding_ids:
-                edges.append({"from": failure_id, "to": finding_id})
-
-        # Findings ordered by check_id for stable dependency chain within instance.
-        finding_nodes = [n for n in instance_nodes if n["kind"] == "finding"]
-        finding_nodes.sort(key=lambda n: (n["check_id"], n["id"]))
-        for earlier, later in zip(finding_nodes, finding_nodes[1:]):
-            edges.append({"from": earlier["id"], "to": later["id"]})
-
-    graph = {
+    summary = write_summary(run_dir, run_id=run_id, extra={"stage": "residual"})
+    return {
         "run_id": run_id,
-        "nodes": nodes,
-        "edges": edges,
-        "source_artifacts": {"ledger": LEDGER_NAME},
+        "graphs": graphs,
+        "summary": summary,
         "completed_at": datetime.now(timezone.utc).isoformat(),
     }
-    path = run_dir / GRAPH_NAME
-    path.write_text(json.dumps(graph, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _load_ledger(path: Path) -> dict[str, Any]:
-    if not path.is_file():
-        raise ResidualError(f"missing {path.name} in {path.parent}")
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise ResidualError(f"invalid {path.name}: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ResidualError(f"{path.name} must be a JSON object")
-    run_id = data.get("run_id")
-    entries = data.get("entries")
-    if not isinstance(run_id, str) or not run_id:
-        raise ResidualError("ledger.json missing run_id")
-    if not isinstance(entries, list):
-        raise ResidualError("ledger.json entries must be a list")
-    return {"run_id": run_id, "entries": entries}
+def _resolve_run_id(run_dir: Path, instance_ids: list[str]) -> str:
+    for instance_id in instance_ids:
+        ingest = read_repo_json(run_dir, instance_id, INGEST_NAME)
+        if ingest and isinstance(ingest.get("run_id"), str) and ingest["run_id"]:
+            return ingest["run_id"]
+    return run_dir.name
+
+
+def _graph_for_entry(run_id: str, entry: dict[str, Any]) -> dict[str, Any]:
+    instance_id = entry.get("instance_id")
+    if not isinstance(instance_id, str) or not instance_id:
+        raise ResidualError("ledger.json missing instance_id")
+
+    nodes = _nodes_for_entry(entry)
+    edges: list[dict[str, str]] = []
+
+    failure_ids = [n["id"] for n in nodes if n["kind"] == "process_failure"]
+    finding_ids = [n["id"] for n in nodes if n["kind"] == "finding"]
+    for failure_id in failure_ids:
+        for finding_id in finding_ids:
+            edges.append({"from": failure_id, "to": finding_id})
+
+    finding_nodes = [n for n in nodes if n["kind"] == "finding"]
+    finding_nodes.sort(key=lambda n: (n["check_id"] or "", n["id"]))
+    for earlier, later in zip(finding_nodes, finding_nodes[1:]):
+        edges.append({"from": earlier["id"], "to": later["id"]})
+
+    return {
+        "run_id": run_id,
+        "instance_id": instance_id,
+        "nodes": nodes,
+        "edges": edges,
+        "source_artifacts": {"ledger": f"{instance_id}/{LEDGER_NAME}"},
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 def _nodes_for_entry(entry: dict[str, Any]) -> list[dict[str, Any]]:
@@ -90,7 +107,7 @@ def _nodes_for_entry(entry: dict[str, Any]) -> list[dict[str, Any]]:
                 "check_id": None,
                 "severity": "error",
                 "message": entry.get("error") or "workspace process failure",
-                "evidence_path": (entry.get("evidence") or {}).get("observer_report"),
+                "evidence_path": (entry.get("evidence") or {}).get("observe"),
             }
         )
 
@@ -102,7 +119,6 @@ def _nodes_for_entry(entry: dict[str, Any]) -> list[dict[str, Any]]:
         if not isinstance(finding, dict):
             continue
         severity = finding.get("severity")
-        # Residual work = warning/error only; info is observational noise.
         if severity not in {"warning", "error"}:
             continue
         check_id = finding.get("check_id") or "unknown"

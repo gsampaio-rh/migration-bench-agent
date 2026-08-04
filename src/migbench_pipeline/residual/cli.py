@@ -14,14 +14,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="migbench-residual",
         description=(
-            "Emit residual_graph.json of remaining deterministic work units "
-            "from ledger evidence (does not execute with LLM)."
+            "Emit per-repo residual_graph.json of remaining deterministic "
+            "work units from ledger evidence (does not execute with LLM)."
         ),
     )
     parser.add_argument("--run-dir", required=True)
+    parser.add_argument(
+        "--instance-id",
+        dest="instance_ids",
+        action="append",
+        default=None,
+        help="Limit to one instance (repeatable). Default: all packages in run_dir.",
+    )
     args = parser.parse_args(argv)
     try:
-        residual_run(Path(args.run_dir))
+        residual_run(Path(args.run_dir), instance_ids=args.instance_ids)
     except ResidualError as exc:
         print(f"residual error: {exc}", file=sys.stderr)
         return 1

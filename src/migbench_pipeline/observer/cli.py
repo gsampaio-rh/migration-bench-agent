@@ -22,7 +22,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--run-dir",
         required=True,
-        help="Path to an ingest run directory containing ingest_manifest.json",
+        help="Path to a run directory with per-repo packages (*/workspace)",
+    )
+    parser.add_argument(
+        "--instance-id",
+        dest="instance_ids",
+        action="append",
+        default=None,
+        help="Limit to one instance (repeatable). Default: all packages in run_dir.",
     )
     return parser
 
@@ -37,7 +44,9 @@ def main(
     run_dir = Path(args.run_dir)
 
     try:
-        report = observe_run(run_dir, checks=checks)
+        report = observe_run(
+            run_dir, checks=checks, instance_ids=args.instance_ids
+        )
     except ObserveError as exc:
         print(f"observe error: {exc}", file=sys.stderr)
         return 1

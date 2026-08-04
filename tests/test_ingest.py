@@ -51,7 +51,8 @@ def test_single_instance_creates_run_and_byte_identical_workspace(
 
     run_dir = runs_root / "run-single"
     assert run_dir.is_dir()
-    assert (run_dir / "ingest_manifest.json").is_file()
+    assert (run_dir / "summary.json").is_file()
+    assert (run_dir / "known-alpha" / "ingest.json").is_file()
     assert set(manifest) >= REQUIRED_MANIFEST_KEYS
     assert manifest["dataset_id"] == DATASET_ID
     assert manifest["instance_ids"] == ["known-alpha"]
@@ -59,7 +60,9 @@ def test_single_instance_creates_run_and_byte_identical_workspace(
 
     workspace = Path(manifest["workspaces"][0]["path"])
     assert workspace.is_dir()
-    assert list(run_dir.glob("workspaces/*")) == [workspace]
+    assert workspace == run_dir / "known-alpha" / "workspace"
+    assert workspace.is_dir()
+    assert not (run_dir / "workspaces").exists()
     _assert_byte_identical_workspace(fixtures_dir, "known-alpha", workspace)
 
 
@@ -98,7 +101,7 @@ def test_unknown_instance_fails_without_manifest(
             run_id="run-unknown",
         )
     assert not (runs_root / "run-unknown").exists()
-    assert not list(runs_root.glob("*/ingest_manifest.json"))
+    assert not list(runs_root.glob("*/summary.json"))
 
 
 def test_empty_instance_list_creates_no_run_dir(
@@ -164,7 +167,7 @@ def test_missing_runs_root_is_created(fixtures_dir: Path, tmp_path: Path) -> Non
         run_id="run-created-root",
     )
     assert runs_root.is_dir()
-    assert (runs_root / "run-created-root" / "ingest_manifest.json").is_file()
+    assert (runs_root / "run-created-root" / "summary.json").is_file()
     assert Path(manifest["workspaces"][0]["path"]).is_dir()
 
 
@@ -184,7 +187,7 @@ def test_cli_success_and_failure_exit_codes(
         ]
     )
     assert ok == 0
-    assert (runs_root / "cli-ok" / "ingest_manifest.json").is_file()
+    assert (runs_root / "cli-ok" / "summary.json").is_file()
 
     bad = cli_main(
         [
@@ -206,8 +209,8 @@ def test_cli_env_defaults(fixtures_dir: Path, runs_root: Path, monkeypatch: pyte
     monkeypatch.setenv("MIGBENCH_FIXTURES_DIR", str(fixtures_dir))
     monkeypatch.setenv("MIGBENCH_RUNS_ROOT", str(runs_root))
     assert cli_main(["--instance-id", "known-beta", "--run-id", "cli-env"]) == 0
-    manifest = json.loads((runs_root / "cli-env" / "ingest_manifest.json").read_text())
-    assert manifest["dataset_id"] == DATASET_ID
+    summary = json.loads((runs_root / "cli-env" / "summary.json").read_text())
+    assert summary["dataset_id"] == DATASET_ID
 
 
 def test_default_run_id_is_timestamp_and_app_version(
@@ -224,7 +227,7 @@ def test_default_run_id_is_timestamp_and_app_version(
     )
     run_id = manifest["run_id"]
     assert re.fullmatch(rf"\d{{8}}T\d{{6}}Z-v{re.escape(__version__)}", run_id)
-    assert (runs_root / run_id / "ingest_manifest.json").is_file()
+    assert (runs_root / run_id / "summary.json").is_file()
 
 
 def test_offline_flag_is_respected_by_suite() -> None:
@@ -232,3 +235,24 @@ def test_offline_flag_is_respected_by_suite() -> None:
     # Presence is asserted when the env var is set; CI/docs require it.
     if os.environ.get("MIGBENCH_OFFLINE") == "1":
         assert os.environ["MIGBENCH_OFFLINE"] == "1"
+
+
+def test_ingest_writes_baseline(
+    fixtures_dir: Path, runs_root: Path
+) -> None:
+    manifest = ingest_instances(
+        ["known-alpha"],
+        runs_root=runs_root,
+        fixtures_dir=fixtures_dir,
+        run_id="baseline-check",
+    )
+    run_dir = runs_root / "baseline-check"
+    baseline = run_dir / "known-alpha" / "baseline"
+    workspace = Path(manifest["workspaces"][0]["path"])
+    assert baseline.is_dir()
+    assert workspace == run_dir / "known-alpha" / "workspace"
+    assert (run_dir / "known-alpha" / "logs").is_dir()
+    assert (run_dir / "known-alpha" / "artifacts").is_dir()
+    assert (baseline / "pom.xml").read_bytes() == (workspace / "pom.xml").read_bytes()
+    (workspace / "pom.xml").write_text("mutated", encoding="utf-8")
+    assert (baseline / "pom.xml").read_text(encoding="utf-8") != "mutated"

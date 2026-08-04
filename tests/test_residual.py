@@ -1,4 +1,4 @@
-"""Offline residual graph tests — from ledger evidence, no LLM execution."""
+"""Offline residual graph tests — per-repo from ledger evidence."""
 
 from __future__ import annotations
 
@@ -44,18 +44,23 @@ def _pipeline(fixtures_dir: Path, runs_root: Path, run_id: str, *, warning: bool
 
 def test_residual_empty_when_all_ok(fixtures_dir: Path, runs_root: Path) -> None:
     run_dir = _pipeline(fixtures_dir, runs_root, "rs-ok", warning=False)
-    graph = residual_run(run_dir)
-    assert graph == json.loads((run_dir / "residual_graph.json").read_text(encoding="utf-8"))
-    assert set(graph) == {"run_id", "nodes", "edges", "source_artifacts", "completed_at"}
-    # Default observe may emit info findings only → no residual nodes
+    result = residual_run(run_dir)
+    graph_path = run_dir / "known-alpha" / "residual_graph.json"
+    assert graph_path.is_file()
+    graph = json.loads(graph_path.read_text(encoding="utf-8"))
+    assert result["graphs"][0] == graph
+    assert graph["instance_id"] == "known-alpha"
+    assert graph["source_artifacts"]["ledger"] == "known-alpha/ledger.json"
     assert all(n["severity"] in {"warning", "error"} for n in graph["nodes"])
-    assert graph["source_artifacts"]["ledger"] == "ledger.json"
+    assert not (run_dir / "residual_graph.json").exists()
+    assert (run_dir / "summary.json").is_file()
     assert residual_main(["--run-dir", str(run_dir)]) == 0
 
 
 def test_residual_nodes_from_warnings(fixtures_dir: Path, runs_root: Path) -> None:
     run_dir = _pipeline(fixtures_dir, runs_root, "rs-warn", warning=True)
-    graph = residual_run(run_dir)
+    result = residual_run(run_dir)
+    graph = result["graphs"][0]
     assert len(graph["nodes"]) >= 1
     assert any(n["kind"] == "finding" and n["severity"] == "warning" for n in graph["nodes"])
     assert all(n["instance_id"] == "known-alpha" for n in graph["nodes"])
@@ -63,45 +68,41 @@ def test_residual_nodes_from_warnings(fixtures_dir: Path, runs_root: Path) -> No
 
 def test_residual_process_failure_before_findings(tmp_path: Path) -> None:
     run_dir = tmp_path / "rs-fail"
-    run_dir.mkdir()
-    (run_dir / "ledger.json").write_text(
+    pkg = run_dir / "x"
+    (pkg / "workspace").mkdir(parents=True)
+    (pkg / "ledger.json").write_text(
         json.dumps(
             {
-                "run_id": "rs-fail",
-                "entries": [
+                "instance_id": "x",
+                "workspace_path": str(pkg / "workspace"),
+                "status": "failed",
+                "findings": [
                     {
-                        "instance_id": "x",
-                        "workspace_path": "/tmp/x",
-                        "status": "failed",
-                        "findings": [
-                            {
-                                "check_id": "stub",
-                                "severity": "warning",
-                                "message": "should be after failure",
-                                "evidence_path": None,
-                            }
-                        ],
-                        "error": "missing workspace",
-                        "passed": False,
-                        "evidence": {"observer_report": "observer_report.json"},
+                        "check_id": "stub",
+                        "severity": "warning",
+                        "message": "should be after failure",
+                        "evidence_path": None,
                     }
                 ],
-                "source_artifacts": {"observer_report": "observer_report.json"},
-                "completed_at": "2026-01-01T00:00:00+00:00",
+                "error": "missing workspace",
+                "passed": False,
+                "evidence": {"observe": "x/observe.json"},
             }
         ),
         encoding="utf-8",
     )
-    graph = residual_run(run_dir)
+    result = residual_run(run_dir)
+    graph = result["graphs"][0]
     ids = {n["id"] for n in graph["nodes"]}
     assert "x:process_failure" in ids
     assert any(e["from"] == "x:process_failure" for e in graph["edges"])
+    assert (pkg / "residual_graph.json").is_file()
 
 
 def test_missing_ledger(tmp_path: Path) -> None:
     run_dir = tmp_path / "empty"
     run_dir.mkdir()
-    with pytest.raises(ResidualError, match="missing ledger"):
+    with pytest.raises(ResidualError, match="no repo packages"):
         residual_run(run_dir)
     assert residual_main(["--run-dir", str(run_dir)]) == 1
 
