@@ -6,6 +6,11 @@ import json
 from pathlib import Path
 
 from migbench_pipeline.handover.core import handover_run
+from migbench_pipeline.handover.tasks import (
+    dedup_spring_tasks,
+    priority_for,
+    tasks_from_residual,
+)
 from migbench_pipeline.ingest.core import ingest_instances
 from migbench_pipeline.ledger.core import ledger_run
 from migbench_pipeline.observer.core import observe_run
@@ -103,11 +108,208 @@ def test_handover_has_tasks_from_workspace_tests(
     doc = json.loads(
         (run_dir / "known-alpha" / "handover.json").read_text(encoding="utf-8")
     )
-    assert doc["schema_version"] == 1
+    assert doc["schema_version"] == 2
     assert doc["goal"]["target"] == "java17_migrationbench"
+    assert doc["goal"]["verifiers"][0]["command"] == "mvn clean verify"
+    assert doc["goal"]["verifiers"][1]["expect"]["class_majors"] == [61]
     assert doc["tasks"]
     assert any(t["kind"] in {"test_failure", "finding"} for t in doc["tasks"])
+    assert all("related_task_ids" in t for t in doc["tasks"])
+    assert all("depends_on" in t for t in doc["tasks"])
     assert doc["artifacts"]["residual_graph"].endswith("residual_graph.json")
+    assert "blocking_facts" in doc["context"]
     assert out["run_id"] == "ho-1"
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["repos"][0]["handover_tasks"] >= 1
+
+
+def test_priority_for_check_ids_differentiates_static_gaps() -> None:
+    assert priority_for("static_gap", "spring_boot_major") < priority_for(
+        "static_gap", "java17_bytecode"
+    )
+    assert priority_for("static_gap", "java17_bytecode") < priority_for(
+        "static_gap", "spring_upgrade_noop"
+    )
+    assert priority_for("test_failure", "workspace_tests") < priority_for(
+        "static_gap", "spring_boot_major"
+    )
+
+
+def test_dedup_spring_merges_noop_into_boot_major() -> None:
+    tasks = [
+        {
+            "id": "r:static_gap:java17_bytecode:1",
+            "kind": "static_gap",
+            "check_id": "java17_bytecode",
+            "priority": 30,
+            "title": "majors bad",
+            "severity": "error",
+            "evidence_paths": ["r/characterize_workspace.json"],
+            "related_task_ids": [],
+            "depends_on": [],
+        },
+        {
+            "id": "r:static_gap:spring_boot_major:2",
+            "kind": "static_gap",
+            "check_id": "spring_boot_major",
+            "priority": 20,
+            "title": "Spring Boot major 2",
+            "severity": "error",
+            "evidence_paths": ["r/workspace/pom.xml"],
+            "related_task_ids": [],
+            "depends_on": [],
+        },
+        {
+            "id": "r:static_gap:spring_upgrade_noop:3",
+            "kind": "static_gap",
+            "check_id": "spring_upgrade_noop",
+            "priority": 40,
+            "title": "Spring upgrade noop",
+            "severity": "warning",
+            "evidence_paths": ["r/rewrite.json"],
+            "related_task_ids": [],
+            "depends_on": [],
+        },
+    ]
+    out = dedup_spring_tasks(tasks)
+    checks = [t["check_id"] for t in out]
+    assert "spring_upgrade_noop" not in checks
+    assert "spring_boot_major" in checks
+    boot = next(t for t in out if t["check_id"] == "spring_boot_major")
+    assert "r/rewrite.json" in boot["evidence_paths"]
+    assert "r:static_gap:spring_upgrade_noop:3" in boot["related_task_ids"]
+    assert "Spring upgrade noop" in boot["title"]
+
+
+def test_tasks_from_residual_spring_hello_world_shape() -> None:
+    residual = {
+        "nodes": [
+            {
+                "id": "hw:static_gap:java17_bytecode:1",
+                "kind": "static_gap",
+                "check_id": "java17_bytecode",
+                "severity": "error",
+                "message": "compiled majors [52] != required {61}",
+                "evidence_path": "hw/characterize_workspace.json",
+            },
+            {
+                "id": "hw:static_gap:spring_boot_major:2",
+                "kind": "static_gap",
+                "check_id": "spring_boot_major",
+                "severity": "error",
+                "message": "Spring Boot major 2 (< 3); version='2.1.3.RELEASE'",
+                "evidence_path": "hw/workspace/pom.xml",
+            },
+            {
+                "id": "hw:static_gap:spring_upgrade_noop:3",
+                "kind": "static_gap",
+                "check_id": "spring_upgrade_noop",
+                "severity": "warning",
+                "message": "Spring upgrade noop or incomplete",
+                "evidence_path": "hw/rewrite.json",
+            },
+        ]
+    }
+    tasks = tasks_from_residual(residual)
+    assert len(tasks) == 2
+    by_check = {t["check_id"]: t for t in tasks}
+    assert set(by_check) == {"spring_boot_major", "java17_bytecode"}
+    assert by_check["spring_boot_major"]["priority"] < by_check[
+        "java17_bytecode"
+    ]["priority"]
+    assert by_check["java17_bytecode"]["depends_on"] == [
+        "hw:static_gap:spring_boot_major:2"
+    ]
+    assert "hw:static_gap:spring_upgrade_noop:3" in by_check[
+        "spring_boot_major"
+    ]["related_task_ids"]
+
+
+def test_handover_spring_residual_writes_verifiers_and_dedup(
+    fixtures_dir: Path, runs_root: Path
+) -> None:
+    ingest_instances(
+        ["known-alpha"],
+        runs_root=runs_root,
+        fixtures_dir=fixtures_dir,
+        run_id="ho-spring",
+    )
+    run_dir = runs_root / "ho-spring"
+    write_repo_json(
+        run_dir,
+        "known-alpha",
+        "rewrite.json",
+        {
+            "status": "changed",
+            "spring_detected": True,
+            "spring_boot_version_before": "2.1.3.RELEASE",
+            "spring_boot_version_after": "2.1.3.RELEASE",
+            "java_props_after": {
+                "java.version": "17",
+                "maven.compiler.release": None,
+                "maven.compiler.source": None,
+                "maven.compiler.target": None,
+            },
+        },
+    )
+    write_repo_json(
+        run_dir,
+        "known-alpha",
+        "characterize_workspace.json",
+        {
+            "instance_id": "known-alpha",
+            "exit_code": 0,
+            "tests_passed": 3,
+            "tests_failed": 0,
+            "compiled_majors": [52],
+        },
+    )
+    write_repo_json(
+        run_dir,
+        "known-alpha",
+        "residual_graph.json",
+        {
+            "instance_id": "known-alpha",
+            "nodes": [
+                {
+                    "id": "known-alpha:static_gap:java17_bytecode:1",
+                    "kind": "static_gap",
+                    "check_id": "java17_bytecode",
+                    "severity": "error",
+                    "message": "compiled majors [52] != required {61}",
+                    "evidence_path": "known-alpha/characterize_workspace.json",
+                },
+                {
+                    "id": "known-alpha:static_gap:spring_boot_major:2",
+                    "kind": "static_gap",
+                    "check_id": "spring_boot_major",
+                    "severity": "error",
+                    "message": "Spring Boot major 2 (< 3)",
+                    "evidence_path": "known-alpha/workspace/pom.xml",
+                },
+                {
+                    "id": "known-alpha:static_gap:spring_upgrade_noop:3",
+                    "kind": "static_gap",
+                    "check_id": "spring_upgrade_noop",
+                    "severity": "warning",
+                    "message": "Spring upgrade noop",
+                    "evidence_path": "known-alpha/rewrite.json",
+                },
+            ],
+            "edges": [],
+        },
+    )
+    handover_run(run_dir)
+    doc = json.loads(
+        (run_dir / "known-alpha" / "handover.json").read_text(encoding="utf-8")
+    )
+    assert doc["schema_version"] == 2
+    assert len(doc["tasks"]) == 2
+    assert [t["check_id"] for t in doc["tasks"]] == [
+        "spring_boot_major",
+        "java17_bytecode",
+    ]
+    facts = doc["context"]["blocking_facts"]
+    assert any("majors" in f for f in facts)
+    assert any("Spring Boot" in f for f in facts)
+    assert any("java props" in f for f in facts)

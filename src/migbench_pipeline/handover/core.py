@@ -7,6 +7,12 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from migbench_pipeline.handover.errors import HandoverError
+from migbench_pipeline.handover.tasks import (
+    REQUIRED_CLASS_MAJOR,
+    blocking_facts,
+    goal_verifiers,
+    tasks_from_residual,
+)
 from migbench_pipeline.run_layout import (
     CHARACTERIZE_BASELINE_NAME,
     CHARACTERIZE_WORKSPACE_NAME,
@@ -23,13 +29,7 @@ from migbench_pipeline.run_layout import (
     write_summary,
 )
 
-SCHEMA_VERSION = 1
-_KIND_PRIORITY = {
-    "process_failure": 0,
-    "static_gap": 1,
-    "test_failure": 2,
-    "finding": 3,
-}
+SCHEMA_VERSION = 2
 
 
 def handover_run(
@@ -90,7 +90,11 @@ def _build_handover(
     workspace_char = read_repo_json(
         run_dir, instance_id, CHARACTERIZE_WORKSPACE_NAME
     )
-    tasks = _tasks_from_residual(residual)
+    java_props = rewrite.get("java_props_after") or {}
+    if not isinstance(java_props, dict):
+        java_props = {}
+    majors = list((workspace_char or {}).get("compiled_majors") or [])
+    tasks = tasks_from_residual(residual)
     regressions = _regressions(baseline_char, workspace_char)
     diff_rel = rewrite_diff_rel(instance_id)
 
@@ -103,8 +107,9 @@ def _build_handover(
             "target": "java17_migrationbench",
             "success_criteria": [
                 "mvn clean verify exit 0",
-                "compiled class majors exactly {61}",
+                f"compiled class majors exactly {{{REQUIRED_CLASS_MAJOR}}}",
             ],
+            "verifiers": goal_verifiers(),
         },
         "context": {
             "workspace_path": f"{instance_id}/workspace",
@@ -117,11 +122,15 @@ def _build_handover(
             "spring_boot_version_after": rewrite.get(
                 "spring_boot_version_after"
             ),
-            "java_props_after": rewrite.get("java_props_after"),
-            "compiled_majors_after": (workspace_char or {}).get(
-                "compiled_majors"
-            )
-            or [],
+            "java_props_after": java_props or None,
+            "compiled_majors_after": majors,
+            "blocking_facts": blocking_facts(
+                rewrite=rewrite,
+                majors=majors,
+                java_props=java_props,
+                tasks=tasks,
+                regressions=regressions,
+            ),
         },
         "characterization": {
             "baseline": _char_summary(
@@ -168,7 +177,7 @@ def _build_handover(
             ),
         },
         "constraints": [
-            "Prefer minimal edits to satisfy success_criteria",
+            "Prefer minimal edits to satisfy success_criteria / verifiers",
             "Do not modify baseline/",
             (
                 "Static rewrite already attempted; do not re-run full "
@@ -189,29 +198,6 @@ def _char_summary(
         "tests_passed": char.get("tests_passed"),
         "tests_failed": char.get("tests_failed"),
     }
-
-
-def _tasks_from_residual(residual: dict[str, Any]) -> list[dict[str, Any]]:
-    nodes = residual.get("nodes") or []
-    tasks: list[dict[str, Any]] = []
-    for node in nodes:
-        if not isinstance(node, dict):
-            continue
-        kind = str(node.get("kind") or "finding")
-        evidence = node.get("evidence_path")
-        evidence_paths = [evidence] if isinstance(evidence, str) else []
-        tasks.append(
-            {
-                "id": node.get("id"),
-                "kind": kind,
-                "priority": _KIND_PRIORITY.get(kind, 9),
-                "title": (node.get("message") or kind)[:200],
-                "severity": node.get("severity") or "error",
-                "evidence_paths": evidence_paths,
-            }
-        )
-    tasks.sort(key=lambda t: (t["priority"], t.get("id") or ""))
-    return tasks
 
 
 def _regressions(
