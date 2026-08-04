@@ -17,7 +17,7 @@ Run layout v2, experiment metrics, and Genius Bar–style HTML report dashboard.
 - `scripts/generate_experiment_report.py` → `runs/<run_id>/report.html` (KPI strip, calibration board, expandable per-repo stations, filters/search)
 
 ### Proof note
-- Pilot RUN_ID `20260804T160044Z-v1.0.0-pipeline15`: agent 13/15 passed, Amazon maximal 6/15 (`pass_at_1=0.4`); layout migrated under v1.1 tooling — artifacts stay in `runs/` (not committed)
+- Pilot RUN_ID `20260804T160044Z-v1.0.0-devstral-pipeline15`: agent 13/15 passed, Amazon maximal 6/15 (`pass_at_1=0.4`); layout migrated under v1.1 tooling — artifacts stay in `runs/` (not committed)
 
 ## 1.0.0 — 2026-08-04
 

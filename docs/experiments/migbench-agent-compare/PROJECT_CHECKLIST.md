@@ -12,4 +12,5 @@
 ## Validate
 - [x] Smoke metrics + HTML on proof RUN_ID (migrated)
 - [ ] pipeline_only baseline run (future)
-- [ ] Second model condition (future)
+- [x] Second model condition (`agent_claude_vertex` on
+      `20260804T184908Z-v1.1.0-claude-vertex15`) + multi-condition compare report

@@ -25,7 +25,7 @@ runs/<run_id>/
 Handover entrypoint: `<id>/stages/handover/handover.json`  
 Workspace: `<id>/src/workspace`
 
-Proof `20260804T160044Z-v1.0.0-pipeline15` was **reorganized in place** (not re-executed) via:
+Proof `20260804T160044Z-v1.0.0-devstral-pipeline15` was **reorganized in place** (not re-executed) via:
 
 ```bash
 python3 scripts/migrate_run_layout.py runs/<run_id>

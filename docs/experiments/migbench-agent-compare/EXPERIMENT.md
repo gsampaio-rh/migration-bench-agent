@@ -16,10 +16,11 @@ How do residual-agent conditions trade off Amazon maximal success against token/
 
 ## Conditions
 
-| Condition | Description |
-|---|---|
-| `pipeline_only` | Handover then Amazon maximal (no agent) — future baseline |
-| `agent_devstral` | Proof run (Devstral) — current pilot |
+| Condition | Description | RUN_ID |
+|---|---|---|
+| `pipeline_only` | Handover then Amazon maximal (no agent) — future baseline | — |
+| `agent_devstral` | Proof run (Devstral) | `20260804T160044Z-v1.0.0-devstral-pipeline15` |
+| `agent_claude_vertex` | Claude on Vertex (`vertex_claude`) | `20260804T184908Z-v1.1.0-claude-vertex15` |
 
 Held constant: corpus `bench/selected.json` seed 20260804, handover v3, max_turns=80, maximal eval.
 
@@ -111,9 +112,14 @@ For each condition (model / harness), report at minimum:
 
 ## Pilot provenance
 
-RUN_ID=`20260804T160044Z-v1.0.0-pipeline15` (layout v2 migrated, not re-run):
+`agent_devstral` RUN_ID=`20260804T160044Z-v1.0.0-devstral-pipeline15` (layout v2 migrated, not re-run):
 - agent: passed=13 failed=2 (source: `agent_summary.json`)
-- Amazon maximal: success_count=6/15 (source: `eval_summary.json`)
+- Amazon maximal: success_count=6/15 (`pass_at_1=0.4`)
+
+`agent_claude_vertex` RUN_ID=`20260804T184908Z-v1.1.0-claude-vertex15`:
+- agent: passed=14 failed=1 (budget_exhausted)
+- Amazon maximal: success_count=7/15 (`pass_at_1=0.4667`)
+- model: `claude-sonnet-4-5@20250929` via `vertex_claude`
 
 ## Artifacts (under the run dir)
 
@@ -126,7 +132,10 @@ RUN_ID=`20260804T160044Z-v1.0.0-pipeline15` (layout v2 migrated, not re-run):
 
 ```bash
 python3 scripts/collect_run_metrics.py runs/<run_id> --condition-id agent_devstral
-python3 scripts/generate_experiment_report.py runs/<run_id>
+python3 scripts/collect_run_metrics.py runs/<claude_run_id> --condition-id agent_claude_vertex
+python3 scripts/generate_experiment_report.py \
+  --metrics runs/<devstral>/metrics.json runs/<claude>/metrics.json \
+  --out /tmp/migbench-compare.html
 ```
 
 ## Limitations

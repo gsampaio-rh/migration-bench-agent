@@ -282,11 +282,114 @@ def _render_condition(m: dict, index: int) -> str:
 """
 
 
+def _axis_cell(value: object, *, kind: str = "num") -> str:
+    if kind == "pct":
+        return _fmt_pct(value)
+    if kind == "int":
+        return _fmt_int(value)
+    if kind == "f1":
+        try:
+            return f"{float(value):.4f}"
+        except (TypeError, ValueError):
+            return "—"
+    return _fmt_num(value, 2)
+
+
+def _render_compare(metrics_list: list[dict]) -> str:
+    """Side-by-side comparison strip for ≥2 conditions."""
+    if len(metrics_list) < 2:
+        return ""
+    headers = ["Axis"]
+    rows_spec = [
+        ("pass_at_1", "Amazon pass@1", "pct", lambda m: (m.get("eval") or {}).get("pass_at_1")),
+        (
+            "prompt_tokens",
+            "Prompt tokens (in)",
+            "int",
+            lambda m: (m.get("efficiency") or {}).get("prompt_tokens"),
+        ),
+        (
+            "completion_tokens",
+            "Completion tokens (out)",
+            "int",
+            lambda m: (m.get("efficiency") or {}).get("completion_tokens"),
+        ),
+        (
+            "tool_calls",
+            "Tool calls",
+            "int",
+            lambda m: (m.get("tools") or {}).get("tool_calls"),
+        ),
+        (
+            "wall_time_s",
+            "Wall time (s)",
+            "num",
+            lambda m: (m.get("efficiency") or {}).get("wall_time_s"),
+        ),
+        (
+            "calibration_f1",
+            "Calibration F1",
+            "f1",
+            lambda m: (m.get("calibration") or {}).get("f1"),
+        ),
+    ]
+    for m in metrics_list:
+        cid = m.get("condition_id") or "condition"
+        headers.append(str(cid))
+    # optional delta vs first condition
+    if len(metrics_list) == 2:
+        headers.append("Δ (2 − 1)")
+
+    head_html = "".join(f"<th>{_esc(h)}</th>" for h in headers)
+    body_rows: list[str] = []
+    for _key, label, kind, getter in rows_spec:
+        cells = [f"<td>{_esc(label)}</td>"]
+        values = [getter(m) for m in metrics_list]
+        for v in values:
+            cells.append(
+                f'<td data-axis="{_esc(_key)}">{_axis_cell(v, kind=kind)}</td>'
+            )
+        if len(metrics_list) == 2:
+            a, b = values[0], values[1]
+            try:
+                if kind == "pct":
+                    delta = float(b) - float(a)
+                    delta_s = f"{100 * delta:+.1f} pp"
+                elif kind == "f1":
+                    delta_s = f"{float(b) - float(a):+.4f}"
+                else:
+                    delta_s = f"{float(b) - float(a):+,.2f}"
+            except (TypeError, ValueError):
+                delta_s = "—"
+            cells.append(f"<td class=\"delta\">{_esc(delta_s)}</td>")
+        body_rows.append("<tr>" + "".join(cells) + "</tr>")
+
+    return f"""
+<section id="condition-compare" class="compare">
+  <div class="compare-head">
+    <h2>Condition compare</h2>
+    <p class="muted">Side-by-side on the experiment axes (Amazon pass@1, tokens, tools, wall time, calibration F1).</p>
+  </div>
+  <div class="compare-table-wrap">
+    <table class="compare-table">
+      <thead><tr>{head_html}</tr></thead>
+      <tbody>
+        {"".join(body_rows)}
+      </tbody>
+    </table>
+  </div>
+</section>
+"""
+
+
 def render(metrics_list: list[dict]) -> str:
+    compare = _render_compare(metrics_list)
     bodies = [_render_condition(m, i) for i, m in enumerate(metrics_list)]
     title = "Migration Bench · Session Report"
     if len(metrics_list) == 1:
         title = f"{metrics_list[0].get('condition_id') or 'Session'} · Migration Bench"
+    elif len(metrics_list) > 1:
+        title = "Migration Bench · Condition Compare"
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -520,6 +623,34 @@ body {{
   font-weight: 600;
 }}
 .repos-head {{ margin-bottom: 0.8rem; }}
+.compare {{
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 1.4rem 1.5rem 1.6rem;
+  margin-bottom: 1.5rem;
+}}
+.compare-head h2 {{ margin: 0 0 0.25rem; font-family: var(--display); font-size: 1.55rem; }}
+.compare-table-wrap {{ overflow-x: auto; margin-top: 1rem; }}
+.compare-table {{
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}}
+.compare-table th, .compare-table td {{
+  text-align: left;
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.95rem;
+}}
+.compare-table th {{
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}}
+.compare-table td.delta {{ color: var(--blue); font-weight: 600; }}
 .filter-bar {{
   display: flex;
   flex-wrap: wrap;
@@ -685,8 +816,9 @@ body {{
   <div class="wrap">
     <div class="topbar">
       <div class="brand">Migration Bench · Agent Session</div>
-      <a href="#stations">Jump to repositories</a>
+      <a href="#condition-compare">Jump to compare</a>
     </div>
+    {compare}
     {"".join(bodies)}
     <footer class="footer" id="stations">
       <p>Source of truth: <code>metrics.json</code> in this run directory.

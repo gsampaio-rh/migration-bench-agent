@@ -1,4 +1,4 @@
-"""LLM providers: Fake (tests) and OpenAI-compatible HTTP."""
+"""LLM providers: Fake, OpenAI-compatible HTTP, and Vertex Claude."""
 
 from __future__ import annotations
 
@@ -275,4 +275,9 @@ def build_provider(name: str) -> Provider:
         return FakeProvider(script="repair")
     if name in {"openai", "openai_compatible", "live"}:
         return OpenAICompatibleProvider()
+    if name in {"vertex_claude", "vertex"}:
+        # Lazy import avoids circular import with vertex_claude helpers.
+        from migbench_agent.vertex_claude import VertexClaudeProvider
+
+        return VertexClaudeProvider()
     raise ValueError(f"unknown provider {name!r}")

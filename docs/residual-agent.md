@@ -32,6 +32,49 @@ Or on the host / inside an already-running sandbox shell:
 ./scripts/run-agent-batch.sh runs/<run_id>
 ```
 
+### Providers
+
+| `--provider` / `MIGBENCH_AGENT_PROVIDER` | Notes |
+|---|---|
+| `fake` / `fake:*` | Offline scripts for tests |
+| `openai_compatible` | OpenAI-style HTTP; needs `MIGBENCH_AGENT_BASE_URL` (+ optional `MIGBENCH_AGENT_API_KEY`, `MIGBENCH_AGENT_MODEL`) |
+| `vertex_claude` | Claude on Vertex AI Agent Platform (alias: `vertex`) |
+
+#### Vertex Claude (`vertex_claude`)
+
+| Env | Required | Description |
+|---|---|---|
+| `MIGBENCH_VERTEX_PROJECT` | yes | GCP project ID |
+| `MIGBENCH_VERTEX_REGION` | yes | Region (`global`, `us-east5`, …) |
+| `MIGBENCH_VERTEX_MODEL` | yes | Claude model ID on Vertex (e.g. `claude-sonnet-4-5@20250929`) |
+| `MIGBENCH_VERTEX_AUTH` | yes | `adc` or `api_key` |
+| `MIGBENCH_VERTEX_API_KEY` | when `auth=api_key` | Google API key for Vertex |
+| `MIGBENCH_VERTEX_MAX_TOKENS` | no | Default `8192` |
+| `MIGBENCH_VERTEX_TEMPERATURE` | no | Falls back to `MIGBENCH_AGENT_TEMPERATURE` / `0.0` |
+
+`auth=adc` uses Application Default Credentials at request time (`gcloud auth application-default login`); no API key at construction.
+
+### Prepare a Claude condition run (reuse proof pipeline)
+
+Do **not** point the Claude batch at the Devstral proof workspaces — those were mutated by the agent. Clone pipeline/handover and restore each workspace from `baseline` + `artifacts/rewrite.diff`:
+
+```bash
+python3 scripts/prepare-agent-condition-run.py \
+  --source-run runs/20260804T160044Z-v1.0.0-devstral-pipeline15 \
+  --dest-run runs/<new_claude_run_id>
+```
+
+IDs come from `bench/selected.json` only. Then run the agent (live credentials required):
+
+```bash
+MIGBENCH_AGENT_PROVIDER=vertex_claude \
+MIGBENCH_VERTEX_PROJECT=… \
+MIGBENCH_VERTEX_REGION=us-east5 \
+MIGBENCH_VERTEX_MODEL=claude-sonnet-4-5@20250929 \
+MIGBENCH_VERTEX_AUTH=adc \
+  ./scripts/run-agent-batch.sh runs/<new_claude_run_id>
+```
+
 Artifacts: `agent_batch.jsonl`, `agent_batch_summary.json`, plus per-repo `agent/`.
 If the LLM listens on the host, set `MIGBENCH_PODMAN_HOST_NET=1` or point
 `MIGBENCH_AGENT_BASE_URL` at `http://host.containers.internal:<port>`.

@@ -31,7 +31,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--provider",
         default="fake:repair",
-        help="fake:repair | fake:escalate | fake:noop_yield | openai_compatible",
+        help=(
+            "fake:repair | fake:escalate | fake:noop_yield | "
+            "openai_compatible | vertex_claude"
+        ),
     )
     parser.add_argument(
         "--verbose",

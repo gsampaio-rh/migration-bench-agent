@@ -25,24 +25,45 @@ RUN_DIR="$(cd "$RUN_DIR" && pwd)"
 PROVIDER="${MIGBENCH_AGENT_PROVIDER:-openai_compatible}"
 CONTINUE_ON_FAIL="${MIGBENCH_AGENT_CONTINUE_ON_FAIL:-1}"
 MODEL="${MIGBENCH_AGENT_MODEL:-}"
+# Vertex path uses MIGBENCH_VERTEX_MODEL; fall back so summaries are not null.
+if [[ -z "$MODEL" && ( "$PROVIDER" == "vertex_claude" || "$PROVIDER" == "vertex" ) ]]; then
+  MODEL="${MIGBENCH_VERTEX_MODEL:-}"
+fi
 MERGE="${MIGBENCH_AGENT_BATCH_MERGE:-0}"
 FILTER_RAW="${MIGBENCH_AGENT_INSTANCE_IDS:-}"
 
-if [[ "$PROVIDER" == "openai_compatible" && -z "${MIGBENCH_AGENT_BASE_URL:-}" ]]; then
-  echo "error: MIGBENCH_AGENT_BASE_URL required for openai_compatible" >&2
-  exit 2
+if [[ "$PROVIDER" == "openai_compatible" || "$PROVIDER" == "openai" || "$PROVIDER" == "live" ]]; then
+  if [[ -z "${MIGBENCH_AGENT_BASE_URL:-}" ]]; then
+    echo "error: MIGBENCH_AGENT_BASE_URL required for $PROVIDER" >&2
+    exit 2
+  fi
+fi
+if [[ "$PROVIDER" == "vertex_claude" || "$PROVIDER" == "vertex" ]]; then
+  for var in MIGBENCH_VERTEX_PROJECT MIGBENCH_VERTEX_REGION MIGBENCH_VERTEX_MODEL MIGBENCH_VERTEX_AUTH; do
+    if [[ -z "${!var:-}" ]]; then
+      echo "error: $var required for $PROVIDER" >&2
+      exit 2
+    fi
+  done
+  if [[ "${MIGBENCH_VERTEX_AUTH}" == "api_key" && -z "${MIGBENCH_VERTEX_API_KEY:-}" ]]; then
+    echo "error: MIGBENCH_VERTEX_API_KEY required when MIGBENCH_VERTEX_AUTH=api_key" >&2
+    exit 2
+  fi
 fi
 
+# Discover instance IDs (avoid heredoc-inside-process-substitution — breaks on
+# some bash builds with "ambiguous redirect" and empty IDS).
 IDS=()
 while IFS= read -r line; do
   [[ -n "$line" ]] && IDS+=("$line")
 done < <(
-  python3 - "$RUN_DIR" "$FILTER_RAW" <<'PY'
+  RUN_DIR="$RUN_DIR" FILTER_RAW="$FILTER_RAW" python3 -c '
 from pathlib import Path
-import sys
-run = Path(sys.argv[1])
-filter_raw = (sys.argv[2] or "").strip()
+import os
+run = Path(os.environ["RUN_DIR"])
+filter_raw = (os.environ.get("FILTER_RAW") or "").strip()
 wanted = set(filter_raw.split()) if filter_raw else None
+
 def has_handover(pkg: Path) -> bool:
     return (pkg / "stages" / "handover" / "handover.json").is_file() or (
         pkg / "handover.json"
@@ -61,8 +82,10 @@ for i in ids:
 if wanted is not None:
     missing = sorted(wanted - set(ids))
     if missing:
-        raise SystemExit(f"error: unknown/missing handover for: {' '.join(missing)}")
-PY
+        raise SystemExit(
+            "error: unknown/missing handover for: " + " ".join(missing)
+        )
+'
 )
 
 if [[ ${#IDS[@]} -eq 0 ]]; then
