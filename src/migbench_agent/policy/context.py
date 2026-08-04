@@ -6,6 +6,8 @@ import json
 import os
 from typing import Any
 
+from migbench_agent.policy.stop import open_error_tasks
+
 DEFAULT_CONTEXT_CHARS = 120_000
 CLEAR_AFTER_MUTATING_TURNS = 3
 
@@ -46,8 +48,7 @@ def sticky_user_payload(
 ) -> str:
     ready = [
         {"id": t.get("id"), "check_id": t.get("check_id"), "title": t.get("title")}
-        for t in task_state.get("tasks") or []
-        if t.get("must_clear") and t.get("status") != "done"
+        for t in open_error_tasks(task_state)
     ]
     snapshot = {
         "goal": handover.get("goal"),
@@ -115,12 +116,10 @@ def _clear_old_tool_results(
         return messages
     keep_after = mutating_turn_indices[-CLEAR_AFTER_MUTATING_TURNS]
     out: list[dict[str, Any]] = []
-    tool_index = 0
     for msg in messages:
         role = msg.get("role")
         if role == "tool":
-            # Approximate: clear tool msgs that appear before keep_after assistant turns
-            # We track via sequential tool messages vs turn markers in content meta.
+            # Clear tool msgs from turns before the recent mutating window.
             meta_turn = msg.get("_turn")
             if isinstance(meta_turn, int) and meta_turn < keep_after:
                 cleared = dict(msg)
@@ -129,9 +128,7 @@ def _clear_old_tool_results(
                     f"[cleared tool_result name={name}; see agent/tool_logs/]"
                 )
                 out.append(cleared)
-                tool_index += 1
                 continue
-            tool_index += 1
         out.append(msg)
     return out
 

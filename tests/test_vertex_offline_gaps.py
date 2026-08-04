@@ -11,16 +11,16 @@ from typing import Any
 
 import pytest
 
-from migbench_agent.context import build_initial_messages
-from migbench_agent.providers import build_provider
-from migbench_agent.tools import TOOL_SCHEMAS
-from migbench_agent.vertex_claude import (
+from migbench_agent.policy.context import build_initial_messages
+from migbench_agent.llm import build_provider
+from migbench_agent.llm.vertex_claude import (
     ANTHROPIC_VERTEX_VERSION,
     VertexClaudeProvider,
     anthropic_response_to_provider_result,
     build_vertex_request_body,
     vertex_raw_predict_url,
 )
+from migbench_agent.tools import TOOL_SCHEMAS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

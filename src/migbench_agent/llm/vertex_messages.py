@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from migbench_agent.providers import ProviderResult, ToolCall
+from migbench_agent.llm.port import ProviderResult, ToolCall
 
 ANTHROPIC_VERTEX_VERSION = "vertex-2023-10-16"
 

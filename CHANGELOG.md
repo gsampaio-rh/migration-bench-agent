@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.1 — 2026-08-04
+
+Behavior-preserving Option B package layout for `migbench_agent` (no CLI/env/artifact contract changes).
+
+- Packages: `llm/`, `tools/`, `policy/`, `workspace/`, `artifacts/`
+- Harness injection: optional `tool_executor_factory` / `trace`; no concrete LLM adapter imports in `harness.py`
+- Removed unused top-level compatibility shims after in-repo imports moved to the new packages
+- Provider names unchanged: `fake`, `openai_compatible`, `vertex_claude`
+
 ## 1.1.0 — 2026-08-04
 
 Run layout v2, experiment metrics, and Genius Bar–style HTML report dashboard.

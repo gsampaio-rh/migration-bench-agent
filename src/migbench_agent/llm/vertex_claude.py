@@ -11,8 +11,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable
 
-from migbench_agent.providers import ProviderResult
-from migbench_agent.vertex_messages import (
+from migbench_agent.llm.port import ProviderResult
+from migbench_agent.llm.vertex_messages import (
     ANTHROPIC_VERTEX_VERSION,
     anthropic_response_to_provider_result,
     build_vertex_request_body,

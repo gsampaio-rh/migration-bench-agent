@@ -9,8 +9,8 @@ from pathlib import Path
 
 from migbench_agent.errors import AgentError
 from migbench_agent.harness import run_agent
-from migbench_agent.paths import resolve_from_handover, resolve_from_run
-from migbench_agent.providers import build_provider
+from migbench_agent.workspace.paths import resolve_from_handover, resolve_from_run
+from migbench_agent.llm import build_provider
 
 
 def main(argv: list[str] | None = None) -> int:

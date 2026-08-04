@@ -1,22 +1,21 @@
-"""Agent-computer interface tools (no OpenRewrite, no external eval)."""
+"""Agent-computer interface tool executor (no OpenRewrite, no external eval)."""
 
 from __future__ import annotations
 
-import json
-import os
-import re
 import subprocess
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from migbench_agent.errors import AgentError
-from migbench_agent.paths import AgentPaths, ensure_under_workspace
-from migbench_agent.verifiers import (
+from migbench_agent.policy.verifiers import (
     ShellRunner,
     mvn_timeout_sec,
     run_all_verifiers,
     run_one_verifier,
 )
+from migbench_agent.tools.schemas import READ_WINDOW
+from migbench_agent.tools.shell_policy import command_denied
+from migbench_agent.workspace.paths import AgentPaths, ensure_under_workspace
 from migbench_pipeline.util.pom_inspect import (
     read_pom_java_props,
     read_spring_boot_version,
@@ -24,105 +23,7 @@ from migbench_pipeline.util.pom_inspect import (
 )
 
 SHELL_TAIL_LINES = 80
-READ_WINDOW = 100
 SEARCH_MAX_HITS = 30
-
-_EVAL_DENY = re.compile(
-    r"(run_eval\.py|run-external-eval|MigrationBench|migbench.?eval|"
-    r"amazon-science/MigrationBench)",
-    re.IGNORECASE,
-)
-
-
-TOOL_SCHEMAS: list[dict[str, Any]] = [
-    {
-        "type": "function",
-        "function": {
-            "name": "read_file",
-            "description": "Read a windowed slice of a file under the workspace.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "offset": {"type": "integer", "default": 1},
-                    "limit": {"type": "integer", "default": READ_WINDOW},
-                },
-                "required": ["path"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "search",
-            "description": "Search filenames or content under the workspace.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string"},
-                    "mode": {
-                        "type": "string",
-                        "enum": ["filename", "content"],
-                        "default": "content",
-                    },
-                },
-                "required": ["query"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "edit_file",
-            "description": "Replace exact old_string with new_string in a file.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "old_string": {"type": "string"},
-                    "new_string": {"type": "string"},
-                },
-                "required": ["path", "old_string", "new_string"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "shell",
-            "description": "Run a shell command in the workspace (mvn probes, etc.).",
-            "parameters": {
-                "type": "object",
-                "properties": {"command": {"type": "string"}},
-                "required": ["command"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "run_verifier",
-            "description": "Run one or all goal.verifiers.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "id": {
-                        "type": "string",
-                        "description": "Verifier id, or omit/all for all",
-                    }
-                },
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "inspect_pom",
-            "description": "Summarize POM java props and Spring Boot version.",
-            "parameters": {"type": "object", "properties": {}},
-        },
-    },
-]
 
 
 class ToolExecutor:
@@ -269,16 +170,11 @@ class ToolExecutor:
                 "stderr_tail": "",
                 "truncated": False,
             }
-        if _EVAL_DENY.search(command):
+        denied = command_denied(command)
+        if denied is not None:
             return {
                 "ok": False,
-                "error": "command denied: external eval/scorer access forbidden",
-                "exit_code": 126,
-            }
-        if ".." in command and "eval" in command.lower():
-            return {
-                "ok": False,
-                "error": "command denied: suspicious eval path",
+                "error": denied,
                 "exit_code": 126,
             }
         timeout = mvn_timeout_sec()

@@ -9,9 +9,8 @@ from unittest.mock import patch
 
 import pytest
 
-from migbench_agent.providers import build_provider
-from migbench_agent.tools import TOOL_SCHEMAS
-from migbench_agent.vertex_claude import (
+from migbench_agent.llm import build_provider
+from migbench_agent.llm.vertex_claude import (
     ANTHROPIC_VERTEX_VERSION,
     VertexClaudeProvider,
     anthropic_response_to_provider_result,
@@ -20,6 +19,7 @@ from migbench_agent.vertex_claude import (
     openai_tools_to_anthropic,
     vertex_raw_predict_url,
 )
+from migbench_agent.tools import TOOL_SCHEMAS
 
 
 VERTEX_ENV = {
@@ -321,7 +321,7 @@ def test_regional_and_global_urls() -> None:
 
 
 def test_vertex_not_openai_compatible_class(vertex_env: None) -> None:
-    from migbench_agent.providers import OpenAICompatibleProvider
+    from migbench_agent.llm import OpenAICompatibleProvider
 
     provider = build_provider("vertex_claude")
     assert not isinstance(provider, OpenAICompatibleProvider)

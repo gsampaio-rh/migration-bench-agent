@@ -6,16 +6,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from migbench_agent.context import estimate_chars, prepare_messages_for_model
 from migbench_agent.harness import run_agent
-from migbench_agent.paths import AgentPaths, resolve_from_handover
-from migbench_agent.providers import FakeProvider
+from migbench_agent.llm import FakeProvider
+from migbench_agent.policy.context import estimate_chars, prepare_messages_for_model
+from migbench_agent.policy.stop import reconcile_tasks, stop_eval_passed
+from migbench_agent.policy.verifiers import run_all_verifiers
 from migbench_agent.tools import ToolExecutor
-from migbench_agent.verifiers import (
-    reconcile_tasks,
-    run_all_verifiers,
-    stop_eval_passed,
-)
+from migbench_agent.workspace.paths import AgentPaths, resolve_from_handover
 from migbench_pipeline.handover.tasks import (
     agent_budget,
     agent_constraints,

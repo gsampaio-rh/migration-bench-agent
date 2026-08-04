@@ -3,32 +3,34 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
-from migbench_agent.context import (
-    build_initial_messages,
-    prepare_messages_for_model,
-)
-from migbench_agent.errors import AgentError
-from migbench_agent.paths import AgentPaths
-from migbench_agent.providers import Provider
-from migbench_agent.state import (
-    error_tasks_all_done,
-    has_process_failure,
+from migbench_agent.artifacts.state import (
     init_agent_dir,
     init_task_state,
-    open_error_tasks,
     write_result,
     write_task_state,
 )
-from migbench_agent.tools import TOOL_SCHEMAS, ToolExecutor
-from migbench_agent.trace import AgentTrace
-from migbench_agent.verifiers import (
-    ShellRunner,
+from migbench_agent.artifacts.trace import AgentTrace
+from migbench_agent.errors import AgentError
+from migbench_agent.llm.port import Provider
+from migbench_agent.policy.context import (
+    build_initial_messages,
+    prepare_messages_for_model,
+)
+from migbench_agent.policy.stop import (
+    error_tasks_all_done,
+    has_process_failure,
+    open_error_tasks,
     reconcile_tasks,
-    run_all_verifiers,
     stop_eval_passed,
 )
+from migbench_agent.policy.verifiers import ShellRunner, run_all_verifiers
+from migbench_agent.tools import TOOL_SCHEMAS, ToolExecutor
+from migbench_agent.workspace.paths import AgentPaths
+
+ToolExecutorFactory = Callable[..., ToolExecutor]
 
 
 def run_agent(
@@ -40,6 +42,8 @@ def run_agent(
     majors_override: list[int] | None = None,
     mvn_exit_override: int | None = None,
     verbose: bool = True,
+    tool_executor_factory: ToolExecutorFactory | None = None,
+    trace: AgentTrace | None = None,
 ) -> dict[str, Any]:
     if not paths.workspace.is_dir():
         raise AgentError(f"workspace missing: {paths.workspace}")
@@ -52,7 +56,9 @@ def run_agent(
 
     task_state = init_task_state(handover)
     write_task_state(paths.agent_dir, task_state)
-    trace = AgentTrace(paths.agent_dir, verbose=verbose)
+    if trace is None:
+        trace = AgentTrace(paths.agent_dir, verbose=verbose)
+    make_executor = tool_executor_factory or ToolExecutor
 
     model_name = getattr(provider, "model", None) or type(provider).__name__
     budget = handover.get("budget") or {}
@@ -123,7 +129,7 @@ def run_agent(
                     "_turn": turns,
                 }
             )
-            executor = ToolExecutor(
+            executor = make_executor(
                 paths=paths,
                 handover=handover,
                 shell_runner=shell_runner,
