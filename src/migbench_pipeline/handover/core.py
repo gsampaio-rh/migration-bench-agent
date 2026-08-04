@@ -8,8 +8,11 @@ from typing import Any, Sequence
 
 from migbench_pipeline.handover.errors import HandoverError
 from migbench_pipeline.handover.tasks import (
-    REQUIRED_CLASS_MAJOR,
+    agent_budget,
+    agent_constraints,
     blocking_facts,
+    goal_stop,
+    goal_success_criteria,
     goal_verifiers,
     tasks_from_residual,
 )
@@ -29,7 +32,7 @@ from migbench_pipeline.run_layout import (
     write_summary,
 )
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def handover_run(
@@ -97,25 +100,27 @@ def _build_handover(
     tasks = tasks_from_residual(residual)
     regressions = _regressions(baseline_char, workspace_char)
     diff_rel = rewrite_diff_rel(instance_id)
+    spring_detected = bool(rewrite.get("spring_detected"))
 
     return {
         "schema_version": SCHEMA_VERSION,
         "run_id": run_id,
         "instance_id": instance_id,
         "completed_at": datetime.now(timezone.utc).isoformat(),
+        "budget": agent_budget(),
         "goal": {
             "target": "java17_migrationbench",
-            "success_criteria": [
-                "mvn clean verify exit 0",
-                f"compiled class majors exactly {{{REQUIRED_CLASS_MAJOR}}}",
-            ],
-            "verifiers": goal_verifiers(),
+            "success_criteria": goal_success_criteria(
+                spring_detected=spring_detected
+            ),
+            "stop": goal_stop(),
+            "verifiers": goal_verifiers(spring_detected=spring_detected),
         },
         "context": {
             "workspace_path": f"{instance_id}/workspace",
             "baseline_path": f"{instance_id}/baseline",
             "rewrite_status": rewrite.get("status"),
-            "spring_detected": bool(rewrite.get("spring_detected")),
+            "spring_detected": spring_detected,
             "spring_boot_version_before": rewrite.get(
                 "spring_boot_version_before"
             ),
@@ -176,14 +181,7 @@ def _build_handover(
                 else None
             ),
         },
-        "constraints": [
-            "Prefer minimal edits to satisfy success_criteria / verifiers",
-            "Do not modify baseline/",
-            (
-                "Static rewrite already attempted; do not re-run full "
-                "OpenRewrite stack unless a task says so"
-            ),
-        ],
+        "constraints": agent_constraints(),
     }
 
 

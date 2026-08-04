@@ -108,16 +108,24 @@ def test_handover_has_tasks_from_workspace_tests(
     doc = json.loads(
         (run_dir / "known-alpha" / "handover.json").read_text(encoding="utf-8")
     )
-    assert doc["schema_version"] == 2
+    assert doc["schema_version"] == 3
     assert doc["goal"]["target"] == "java17_migrationbench"
+    assert doc["goal"]["stop"] == {
+        "require_all_verifiers": True,
+        "require_all_error_tasks_done": True,
+    }
+    assert doc["budget"]["max_turns"] == 80
+    assert doc["budget"]["escalate_after_consecutive_failed_stop_evals"] == 3
     assert doc["goal"]["verifiers"][0]["command"] == "mvn clean verify"
     assert doc["goal"]["verifiers"][1]["expect"]["class_majors"] == [61]
+    assert not any(v["id"] == "spring_boot_floor" for v in doc["goal"]["verifiers"])
     assert doc["tasks"]
     assert any(t["kind"] in {"test_failure", "finding"} for t in doc["tasks"])
     assert all("related_task_ids" in t for t in doc["tasks"])
     assert all("depends_on" in t for t in doc["tasks"])
     assert doc["artifacts"]["residual_graph"].endswith("residual_graph.json")
     assert "blocking_facts" in doc["context"]
+    assert "Do not invoke OpenRewrite" in doc["constraints"][3]
     assert out["run_id"] == "ho-1"
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["repos"][0]["handover_tasks"] >= 1
@@ -303,12 +311,17 @@ def test_handover_spring_residual_writes_verifiers_and_dedup(
     doc = json.loads(
         (run_dir / "known-alpha" / "handover.json").read_text(encoding="utf-8")
     )
-    assert doc["schema_version"] == 2
+    assert doc["schema_version"] == 3
     assert len(doc["tasks"]) == 2
     assert [t["check_id"] for t in doc["tasks"]] == [
         "spring_boot_major",
         "java17_bytecode",
     ]
+    verifier_ids = [v["id"] for v in doc["goal"]["verifiers"]]
+    assert verifier_ids == ["mvn_verify", "class_majors", "spring_boot_floor"]
+    boot_v = next(v for v in doc["goal"]["verifiers"] if v["id"] == "spring_boot_floor")
+    assert boot_v["expect"]["spring_boot_major_min"] == 3
+    assert any("Spring Boot major" in c for c in doc["goal"]["success_criteria"])
     facts = doc["context"]["blocking_facts"]
     assert any("majors" in f for f in facts)
     assert any("Spring Boot" in f for f in facts)

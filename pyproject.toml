@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "migbench-pipeline"
-version = "0.1.3"
-description = "Deterministic MigrationBench ingest → characterize → rewrite → observe → ledger → residual → handover (zero LLM; eval external)"
+version = "1.0.0"
+description = "Deterministic MigrationBench pipeline through handover + residual coding agent (eval remains external)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
@@ -21,6 +21,7 @@ migbench-observe = "migbench_pipeline.observer.cli:main"
 migbench-ledger = "migbench_pipeline.ledger.cli:main"
 migbench-residual = "migbench_pipeline.residual.cli:main"
 migbench-handover = "migbench_pipeline.handover.cli:main"
+migbench-agent = "migbench_agent.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

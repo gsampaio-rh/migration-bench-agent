@@ -11,6 +11,9 @@ CATALOG_URL="${MIGBENCH_CATALOG_URL:-https://huggingface.co/datasets/AmazonScien
 MAX_REPOS="${MIGBENCH_FETCH_COUNT:-2}"
 # Prefer smaller repos for smoke runs unless explicit ids are set.
 PREFER_SMALL="${MIGBENCH_FETCH_PREFER_SMALL:-1}"
+# Random sample from catalog (overrides prefer-small ordering when set).
+FETCH_RANDOM="${MIGBENCH_FETCH_RANDOM:-0}"
+FETCH_SEED="${MIGBENCH_FETCH_SEED:-}"
 
 mkdir -p "$BENCH_DIR"
 TMP_CSV="$(mktemp)"
@@ -20,14 +23,25 @@ trap cleanup EXIT
 echo "Downloading catalog: $CATALOG_URL"
 curl -fsSL "$CATALOG_URL" -o "$TMP_CSV"
 
-python3 - "$TMP_CSV" "$BENCH_DIR" "$MAX_REPOS" "$PREFER_SMALL" "${MIGBENCH_INSTANCE_IDS:-}" <<'PY'
+python3 - "$TMP_CSV" "$BENCH_DIR" "$MAX_REPOS" "$PREFER_SMALL" "$FETCH_RANDOM" "$FETCH_SEED" "${MIGBENCH_INSTANCE_IDS:-}" <<'PY'
 import csv
+import json
 import os
+import random
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
-csv_path, bench_dir, max_repos_s, prefer_small, explicit = sys.argv[1:6]
+(
+    csv_path,
+    bench_dir,
+    max_repos_s,
+    prefer_small,
+    fetch_random,
+    fetch_seed,
+    explicit,
+) = sys.argv[1:8]
 max_repos = int(max_repos_s)
 bench = Path(bench_dir)
 bench.mkdir(parents=True, exist_ok=True)
@@ -38,6 +52,8 @@ with open(csv_path, newline="", encoding="utf-8") as fh:
 def instance_id(repo: str) -> str:
     return repo.replace("/", "__")
 
+selection_mode = "explicit"
+seed_used: int | None = None
 if explicit.strip():
     wanted = {x.strip() for x in explicit.replace(",", " ").split() if x.strip()}
     selected = []
@@ -49,10 +65,26 @@ if explicit.strip():
     if not selected:
         raise SystemExit(f"error: no catalog rows matched MIGBENCH_INSTANCE_IDS={explicit!r}")
 else:
-    selected = rows
-    if prefer_small == "1":
-        selected = sorted(selected, key=lambda r: int(r.get("num_loc") or 10**9))
-    selected = selected[:max_repos]
+    selected = list(rows)
+    if fetch_random == "1":
+        selection_mode = "random"
+        if fetch_seed.strip():
+            seed_used = int(fetch_seed)
+        else:
+            seed_used = int(datetime.now(timezone.utc).timestamp())
+        rng = random.Random(seed_used)
+        if max_repos > len(selected):
+            raise SystemExit(
+                f"error: MIGBENCH_FETCH_COUNT={max_repos} > catalog size {len(selected)}"
+            )
+        selected = rng.sample(selected, max_repos)
+    else:
+        if prefer_small == "1":
+            selection_mode = "prefer_small"
+            selected = sorted(selected, key=lambda r: int(r.get("num_loc") or 10**9))
+        else:
+            selection_mode = "catalog_order"
+        selected = selected[:max_repos]
 
 for row in selected:
     repo = row["repo"]
@@ -110,7 +142,34 @@ for row in selected:
     if not (dest / "pom.xml").is_file():
         print(f"warn: {iid} has no top-level pom.xml", file=sys.stderr)
 
-print(f"Bench ready: {bench} ({len(selected)} instance(s))")
+print(f"Bench ready: {bench} ({len(selected)} instance(s)) mode={selection_mode}")
+instance_ids = []
 for row in selected:
-    print(f"  - {instance_id(row['repo'])}")
+    iid = instance_id(row["repo"])
+    instance_ids.append(iid)
+    print(f"  - {iid}")
+
+manifest = {
+    "catalog_url": os.environ.get(
+        "MIGBENCH_CATALOG_URL",
+        "https://huggingface.co/datasets/AmazonScience/migration-bench-java-selected/resolve/main/test.csv",
+    ),
+    "selection_mode": selection_mode,
+    "fetch_seed": seed_used,
+    "count": len(instance_ids),
+    "instance_ids": instance_ids,
+    "repos": [
+        {
+            "instance_id": instance_id(row["repo"]),
+            "repo": row["repo"],
+            "base_commit": row.get("base_commit"),
+            "num_loc": row.get("num_loc"),
+        }
+        for row in selected
+    ],
+    "recorded_at": datetime.now(timezone.utc).isoformat(),
+}
+manifest_path = bench / "selected.json"
+manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+print(f"wrote {manifest_path}")
 PY

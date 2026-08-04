@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 REQUIRED_CLASS_MAJOR = 61
+SPRING_BOOT_MAJOR_MIN = 3
 
 _KIND_PRIORITY = {
     "process_failure": 0,
@@ -146,8 +147,8 @@ def blocking_facts(
     return facts[:5]
 
 
-def goal_verifiers() -> list[dict[str, Any]]:
-    return [
+def goal_verifiers(*, spring_detected: bool = False) -> list[dict[str, Any]]:
+    verifiers: list[dict[str, Any]] = [
         {
             "id": "mvn_verify",
             "command": "mvn clean verify",
@@ -158,4 +159,60 @@ def goal_verifiers() -> list[dict[str, Any]]:
             "command": None,
             "expect": {"class_majors": [REQUIRED_CLASS_MAJOR]},
         },
+    ]
+    if spring_detected:
+        verifiers.append(
+            {
+                "id": "spring_boot_floor",
+                "command": None,
+                "expect": {"spring_boot_major_min": SPRING_BOOT_MAJOR_MIN},
+            }
+        )
+    return verifiers
+
+
+def goal_success_criteria(*, spring_detected: bool = False) -> list[str]:
+    criteria = [
+        (
+            "Complete the Java 17 migration: satisfy every verifier and clear "
+            "every error residual task, upgrading frameworks and dependencies "
+            "as required"
+        ),
+        "mvn clean verify exits 0",
+        f"compiled class majors exactly {{{REQUIRED_CLASS_MAJOR}}}",
+    ]
+    if spring_detected:
+        criteria.append(
+            f"Spring Boot major version is at least {SPRING_BOOT_MAJOR_MIN}"
+        )
+    return criteria
+
+
+def goal_stop() -> dict[str, bool]:
+    return {
+        "require_all_verifiers": True,
+        "require_all_error_tasks_done": True,
+    }
+
+
+def agent_budget() -> dict[str, int]:
+    return {
+        "max_turns": 80,
+        "escalate_after_consecutive_failed_stop_evals": 3,
+    }
+
+
+def agent_constraints() -> list[str]:
+    return [
+        (
+            "Complete the Java 17 migration: satisfy every verifier and clear "
+            "every error residual task, upgrading frameworks and dependencies "
+            "as required"
+        ),
+        "Prefer the smallest patch surface that achieves the migration goal",
+        "Do not modify baseline/",
+        (
+            "Do not invoke OpenRewrite or re-run the static rewrite stack; "
+            "it already ran"
+        ),
     ]

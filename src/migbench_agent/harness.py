@@ -1,0 +1,243 @@
+"""Outer harness: repair loop, stop-eval, budget, escalate."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from migbench_agent.context import (
+    build_initial_messages,
+    prepare_messages_for_model,
+)
+from migbench_agent.errors import AgentError
+from migbench_agent.paths import AgentPaths
+from migbench_agent.providers import Provider
+from migbench_agent.state import (
+    error_tasks_all_done,
+    has_process_failure,
+    init_agent_dir,
+    init_task_state,
+    open_error_tasks,
+    write_result,
+    write_task_state,
+)
+from migbench_agent.tools import TOOL_SCHEMAS, ToolExecutor
+from migbench_agent.trace import AgentTrace
+from migbench_agent.verifiers import (
+    ShellRunner,
+    reconcile_tasks,
+    run_all_verifiers,
+    stop_eval_passed,
+)
+
+
+def run_agent(
+    *,
+    handover: dict[str, Any],
+    paths: AgentPaths,
+    provider: Provider,
+    shell_runner: ShellRunner | None = None,
+    majors_override: list[int] | None = None,
+    mvn_exit_override: int | None = None,
+    verbose: bool = True,
+) -> dict[str, Any]:
+    if not paths.workspace.is_dir():
+        raise AgentError(f"workspace missing: {paths.workspace}")
+
+    init_agent_dir(paths.agent_dir)
+    # Fresh trace for this run
+    trace_path = paths.agent_dir / "trace.jsonl"
+    if trace_path.exists():
+        trace_path.write_text("", encoding="utf-8")
+
+    task_state = init_task_state(handover)
+    write_task_state(paths.agent_dir, task_state)
+    trace = AgentTrace(paths.agent_dir, verbose=verbose)
+
+    model_name = getattr(provider, "model", None) or type(provider).__name__
+    budget = handover.get("budget") or {}
+    max_turns = int(budget.get("max_turns") or 80)
+    escalate_after = int(
+        budget.get("escalate_after_consecutive_failed_stop_evals") or 3
+    )
+    trace.session_start(
+        model=str(model_name),
+        max_turns=max_turns,
+        workspace=str(paths.workspace),
+    )
+
+    if has_process_failure(task_state):
+        result = {
+            "status": "blocked_input",
+            "reason": "process_failure error task present",
+            "open_error_tasks": open_error_tasks(task_state),
+        }
+        write_result(paths.agent_dir, result)
+        trace.emit({"type": "blocked_input", **result})
+        trace.session_end(result)
+        return result
+
+    messages = build_initial_messages(handover, task_state)
+    consecutive_failed = 0
+    turns = 0
+    mutating_turn_indices: list[int] = []
+    last_stop_eval: dict[str, Any] | None = None
+    edits_since_stop_eval = False
+
+    while turns < max_turns:
+        turns += 1
+        prepared = prepare_messages_for_model(
+            messages,
+            handover=handover,
+            task_state=task_state,
+            last_stop_eval=last_stop_eval,
+            mutating_turn_indices=mutating_turn_indices,
+        )
+        trace.llm_request(
+            turn=turns,
+            model=str(model_name),
+            messages=prepared,
+            tools=TOOL_SCHEMAS,
+        )
+        result = provider.complete(prepared, TOOL_SCHEMAS)
+        if getattr(result, "model", None):
+            model_name = result.model
+        trace.llm_response(turn=turns, result=result, model=str(model_name))
+
+        if result.tool_calls:
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": result.content,
+                    "tool_calls": [
+                        {
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.name,
+                                "arguments": json.dumps(tc.arguments),
+                            },
+                        }
+                        for tc in result.tool_calls
+                    ],
+                    "_turn": turns,
+                }
+            )
+            executor = ToolExecutor(
+                paths=paths,
+                handover=handover,
+                shell_runner=shell_runner,
+                majors_override=majors_override,
+                mvn_exit_override=mvn_exit_override,
+                turn=turns,
+            )
+            for tc in result.tool_calls:
+                if tc.name == "edit_file":
+                    edits_since_stop_eval = True
+                    mutating_turn_indices.append(turns)
+                started = trace.tool_start(
+                    turn=turns,
+                    call_id=tc.id,
+                    name=tc.name,
+                    arguments=tc.arguments,
+                )
+                observation = executor.execute(tc.name, tc.arguments)
+                trace.tool_end(
+                    turn=turns,
+                    call_id=tc.id,
+                    name=tc.name,
+                    started=started,
+                    observation=observation,
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": tc.id,
+                        "name": tc.name,
+                        "content": json.dumps(observation),
+                        "_turn": turns,
+                    }
+                )
+            continue
+
+        messages.append(
+            {
+                "role": "assistant",
+                "content": result.content or "",
+                "_turn": turns,
+            }
+        )
+        verifier_results = run_all_verifiers(
+            handover,
+            workspace=paths.workspace,
+            shell_runner=shell_runner,
+            majors_override=majors_override,
+            mvn_exit_override=mvn_exit_override,
+        )
+        task_state = reconcile_tasks(task_state, verifier_results)
+        write_task_state(paths.agent_dir, task_state)
+        passed = stop_eval_passed(handover, task_state, verifier_results)
+        last_stop_eval = {
+            "passed": passed,
+            "verifiers": verifier_results,
+            "open_error_tasks": [
+                {"id": t.get("id"), "check_id": t.get("check_id")}
+                for t in open_error_tasks(task_state)
+            ],
+        }
+        trace.stop_eval(turn=turns, payload=last_stop_eval)
+
+        if passed and error_tasks_all_done(task_state):
+            out = {
+                "status": "passed",
+                "turns": turns,
+                "verifiers": verifier_results,
+                "token_totals": dict(trace.totals),
+            }
+            write_result(paths.agent_dir, out)
+            trace.session_end(out)
+            return out
+
+        if edits_since_stop_eval:
+            consecutive_failed += 1
+            edits_since_stop_eval = False
+        if consecutive_failed >= escalate_after:
+            out = {
+                "status": "escalated",
+                "reason": (
+                    f"{consecutive_failed} consecutive failed stop-evals "
+                    "after edits"
+                ),
+                "turns": turns,
+                "verifiers": verifier_results,
+                "open_error_tasks": last_stop_eval["open_error_tasks"],
+                "token_totals": dict(trace.totals),
+            }
+            write_result(paths.agent_dir, out)
+            trace.session_end(out)
+            return out
+
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "Stop-eval failed. Open error tasks remain or verifiers "
+                    "failed. Continue repairing with tools. "
+                    f"Details: {json.dumps(last_stop_eval)}"
+                ),
+                "_turn": turns,
+            }
+        )
+
+    out = {
+        "status": "budget_exhausted",
+        "turns": turns,
+        "open_error_tasks": [
+            {"id": t.get("id"), "check_id": t.get("check_id")}
+            for t in open_error_tasks(task_state)
+        ],
+        "token_totals": dict(trace.totals),
+    }
+    write_result(paths.agent_dir, out)
+    trace.session_end(out)
+    return out

@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# Sequential migbench-agent over every instance in a pipeline run.
+# Works on host or inside the Podman sandbox image.
+#
+# Usage:
+#   MIGBENCH_AGENT_BASE_URL=https://... \
+#   MIGBENCH_AGENT_MODEL=RedHatAI/Devstral-Small-2-24B-Instruct-2512 \
+#     ./scripts/run-agent-batch.sh runs/<run_id>
+#
+# Optional:
+#   MIGBENCH_AGENT_PROVIDER=openai_compatible   (default)
+#   MIGBENCH_AGENT_CONTINUE_ON_FAIL=1           (default; continue after non-zero)
+#   MIGBENCH_AGENT_INSTANCE_IDS="id1 id2"       (subset; default = all with handover)
+#   MIGBENCH_AGENT_BATCH_MERGE=1                (keep prior jsonl rows; replace subset)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUN_DIR="${1:-}"
+if [[ -z "$RUN_DIR" ]]; then
+  echo "usage: $0 <run_dir>" >&2
+  exit 2
+fi
+RUN_DIR="$(cd "$RUN_DIR" && pwd)"
+
+PROVIDER="${MIGBENCH_AGENT_PROVIDER:-openai_compatible}"
+CONTINUE_ON_FAIL="${MIGBENCH_AGENT_CONTINUE_ON_FAIL:-1}"
+MODEL="${MIGBENCH_AGENT_MODEL:-}"
+MERGE="${MIGBENCH_AGENT_BATCH_MERGE:-0}"
+FILTER_RAW="${MIGBENCH_AGENT_INSTANCE_IDS:-}"
+
+if [[ "$PROVIDER" == "openai_compatible" && -z "${MIGBENCH_AGENT_BASE_URL:-}" ]]; then
+  echo "error: MIGBENCH_AGENT_BASE_URL required for openai_compatible" >&2
+  exit 2
+fi
+
+IDS=()
+while IFS= read -r line; do
+  [[ -n "$line" ]] && IDS+=("$line")
+done < <(
+  python3 - "$RUN_DIR" "$FILTER_RAW" <<'PY'
+from pathlib import Path
+import sys
+run = Path(sys.argv[1])
+filter_raw = (sys.argv[2] or "").strip()
+wanted = set(filter_raw.split()) if filter_raw else None
+ids = sorted(
+    p.name
+    for p in run.iterdir()
+    if p.is_dir()
+    and p.name not in {"eval", "logs", "artifacts"}
+    and (p / "handover.json").is_file()
+    and (wanted is None or p.name in wanted)
+)
+for i in ids:
+    print(i)
+if wanted is not None:
+    missing = sorted(wanted - set(ids))
+    if missing:
+        raise SystemExit(f"error: unknown/missing handover for: {' '.join(missing)}")
+PY
+)
+
+if [[ ${#IDS[@]} -eq 0 ]]; then
+  echo "error: no instances with handover.json under $RUN_DIR" >&2
+  exit 2
+fi
+
+BATCH_LOG="$RUN_DIR/agent_batch.jsonl"
+SUMMARY="$RUN_DIR/agent_batch_summary.json"
+: >>"$RUN_DIR/agent_batch.log"
+
+if [[ "$MERGE" == "1" && -f "$BATCH_LOG" ]]; then
+  python3 - "$BATCH_LOG" "${IDS[@]}" <<'PY'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+drop = set(sys.argv[2:])
+rows = []
+if path.is_file():
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if row.get("instance_id") not in drop:
+            rows.append(row)
+path.write_text(
+    "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows),
+    encoding="utf-8",
+)
+print(f"[agent-batch] merge: kept {len(rows)} prior rows; replacing {len(drop)}")
+PY
+else
+  : >"$BATCH_LOG"
+fi
+
+echo "[agent-batch] run_dir=$RUN_DIR"
+echo "[agent-batch] provider=$PROVIDER model=${MODEL:-"(from env default)"}"
+echo "[agent-batch] instances=${#IDS[@]} (sequential)${FILTER_RAW:+ filter}"
+echo "[agent-batch] log=$BATCH_LOG merge=$MERGE"
+
+for id in "${IDS[@]}"; do
+  started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "[agent-batch] === $id start $started ==="
+  set +e
+  migbench-agent \
+    --run-dir "$RUN_DIR" \
+    --instance-id "$id" \
+    --provider "$PROVIDER" \
+    >>"$RUN_DIR/agent_batch.log" 2>&1
+  rc=$?
+  set -e
+  finished="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  status="unknown"
+  if [[ -f "$RUN_DIR/$id/agent/result.json" ]]; then
+    status="$(python3 -c "import json; print(json.load(open('$RUN_DIR/$id/agent/result.json')).get('status','unknown'))")"
+  fi
+  python3 - "$BATCH_LOG" "$id" "$rc" "$status" "$started" "$finished" "$MODEL" "$PROVIDER" <<'PY'
+import json, sys
+from pathlib import Path
+path, iid, rc, status, started, finished, model, provider = sys.argv[1:9]
+row = {
+    "instance_id": iid,
+    "exit_code": int(rc),
+    "status": status,
+    "started_at": started,
+    "finished_at": finished,
+    "model": model or None,
+    "provider": provider,
+}
+with Path(path).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps(row, sort_keys=True) + "\n")
+PY
+  echo "[agent-batch] === $id done status=$status exit=$rc ==="
+  if [[ "$rc" -ne 0 && "$CONTINUE_ON_FAIL" != "1" ]]; then
+    echo "error: agent failed for $id and MIGBENCH_AGENT_CONTINUE_ON_FAIL!=1" >&2
+    exit "$rc"
+  fi
+done
+
+# Rebuild summary from the full jsonl (supports merge / subset re-runs).
+python3 - "$SUMMARY" "$RUN_DIR" "$BATCH_LOG" "$MODEL" "$PROVIDER" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+summary_path = Path(sys.argv[1])
+run_dir = sys.argv[2]
+batch_log = Path(sys.argv[3])
+model = sys.argv[4] or None
+provider = sys.argv[5]
+passed = failed = blocked = other = 0
+for line in batch_log.read_text(encoding="utf-8").splitlines():
+    if not line.strip():
+        continue
+    status = json.loads(line).get("status", "unknown")
+    if status == "passed":
+        passed += 1
+    elif status == "blocked_input":
+        blocked += 1
+    elif status in {"escalated", "budget_exhausted"}:
+        failed += 1
+    else:
+        other += 1
+payload = {
+    "run_dir": run_dir,
+    "provider": provider,
+    "model": model,
+    "sequential": True,
+    "passed": passed,
+    "failed": failed,
+    "blocked_input": blocked,
+    "other": other,
+    "total": passed + failed + blocked + other,
+    "completed_at": datetime.now(timezone.utc).isoformat(),
+    "log_ref": "agent_batch.jsonl",
+}
+summary_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+print(json.dumps(payload, indent=2, sort_keys=True))
+print(
+    f"[agent-batch] summary={summary_path} passed={passed} failed={failed} "
+    f"blocked={blocked} other={other}"
+)
+PY

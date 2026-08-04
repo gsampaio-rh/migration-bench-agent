@@ -1,10 +1,11 @@
 # migbench-pipeline
 
-Deterministic MigrationBench pipeline (v0): ingest → OpenRewrite 8→17 → **observer** → **ledger** → **residual**. Zero LLM.
+Deterministic MigrationBench pipeline (**v1.0.0**): ingest → OpenRewrite 8→17 → **observer** → **ledger** → **residual** → **handover** (zero LLM), then optional **`migbench-agent`** residual repair loop.
 
-**Official scoring is external:** Hugging Face hosts the datasets; Amazon’s
+**Official scoring is a separate process after the agent:** Amazon’s
 [MigrationBench](https://github.com/amazon-science/MigrationBench) `run_eval.py`
-is the scorer. See [docs/external-eval.md](docs/external-eval.md).
+via [docs/external-eval.md](docs/external-eval.md). The agent never invokes eval.
+See [docs/residual-agent.md](docs/residual-agent.md).
 
 ## Ingest (feat-ingest)
 
@@ -235,9 +236,13 @@ Environment:
 |---|---|
 | `MIGBENCH_INSTANCE_IDS` | Instance ids for fetch and/or run (`owner__repo` or `owner/repo`) |
 | `MIGBENCH_FETCH_COUNT` | How many catalog rows to materialize when ids unset (default `1` in compose) |
+| `MIGBENCH_FETCH_RANDOM` | `1` = random sample of `FETCH_COUNT` from catalog (writes `bench/selected.json`) |
+| `MIGBENCH_FETCH_SEED` | Optional RNG seed for random fetch (reproducible corpus) |
+| `MIGBENCH_FETCH_PREFER_SMALL` | `1` (default) sort by `num_loc` when not random |
 | `MIGBENCH_MAX_INSTANCES` | Cap when auto-picking run instances (default `1` in compose) |
 | `MIGBENCH_RUN_ID` | Optional fixed run id (default: timestamp + `v` + app version) |
 | `MIGBENCH_VERBOSE` | `1` (default) streams Maven to console; always written to `<repo>/logs/maven/` |
 | `MIGBENCH_LOG_DIR` | Set per repo during rewrite (Maven logs under that package) |
+| `MIGBENCH_AGENT_*` | Live agent: `BASE_URL`, `MODEL`, `API_KEY` — see `scripts/podman-agent-run.sh` |
 
 Artifacts land under `./runs/<run_id>/<repo>/` plus root `summary.json`.
