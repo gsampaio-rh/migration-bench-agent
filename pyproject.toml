@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "migbench-pipeline"
+version = "0.1.0"
+description = "Deterministic MigrationBench ingest → rewrite → observer → ledger → eval pipeline (zero LLM)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+migbench-ingest = "migbench_pipeline.ingest.cli:main"
+migbench-rewrite = "migbench_pipeline.rewrite.cli:main"
+migbench-observe = "migbench_pipeline.observer.cli:main"
+migbench-ledger = "migbench_pipeline.ledger.cli:main"
+migbench-residual = "migbench_pipeline.residual.cli:main"
+migbench-eval = "migbench_pipeline.eval.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "integration: optional Podman/sandbox tests (skipped when MIGBENCH_OFFLINE=1)",
+]

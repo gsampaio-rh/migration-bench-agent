@@ -1,0 +1,43 @@
+# Real-run sandbox for Podman: downloads stay in named volumes.
+# Host only gets pipeline artifacts via ./runs (JSON + logs for IDE inspect).
+#
+#   podman machine start
+#   ./scripts/podman-run.sh
+#
+x-sandbox: &sandbox
+  build:
+    context: .
+    dockerfile: Containerfile
+  working_dir: /workspace
+  environment:
+    MIGBENCH_RUNS_ROOT: /workspace/runs
+    MIGBENCH_FIXTURES_DIR: /bench
+    MIGBENCH_BENCH_DIR: /bench
+    MIGBENCH_VERBOSE: ${MIGBENCH_VERBOSE:-1}
+    MIGBENCH_FETCH_COUNT: ${MIGBENCH_FETCH_COUNT:-1}
+    MIGBENCH_INSTANCE_IDS: ${MIGBENCH_INSTANCE_IDS:-}
+    MIGBENCH_RUN_ID: ${MIGBENCH_RUN_ID:-}
+    MIGBENCH_MAX_INSTANCES: ${MIGBENCH_MAX_INSTANCES:-1}
+    MAVEN_OPTS: "-Dmaven.repo.local=/root/.m2/repository"
+  volumes:
+    - .:/workspace:Z
+    - ./runs:/workspace/runs:Z
+    - migbench-bench:/bench:Z
+    - migbench-m2:/root/.m2:Z
+  stdin_open: true
+  tty: true
+
+services:
+  sandbox:
+    <<: *sandbox
+
+  # One-shot: fetch repos into volume + full pipeline through eval.
+  pipeline:
+    <<: *sandbox
+    entrypoint: ["/bin/bash", "/workspace/scripts/container-pipeline.sh"]
+
+volumes:
+  migbench-m2:
+    name: migbench-m2
+  migbench-bench:
+    name: migbench-bench
