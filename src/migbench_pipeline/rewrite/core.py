@@ -20,6 +20,10 @@ from migbench_pipeline.run_layout import (
     write_repo_json,
     write_summary,
 )
+from migbench_pipeline.util.pom_inspect import (
+    read_pom_java_props,
+    read_spring_boot_version,
+)
 
 DEFAULT_RECIPE_ID = "org.openrewrite.java.migrate.UpgradeToJava17"
 _IGNORED_PATH_PARTS = frozenset(
@@ -99,13 +103,13 @@ def _process_instance(
         workspace_path = run_dir / instance_id / "workspace"
 
     if not workspace_path.is_dir():
-        return {
-            "instance_id": instance_id,
-            "workspace_path": str(workspace_path),
-            "status": "failed",
-            "diff_path": None,
-            "error": f"workspace path does not exist: {workspace_path}",
-        }
+        return _rewrite_item(
+            instance_id,
+            str(workspace_path),
+            status="failed",
+            diff_path=None,
+            error=f"workspace path does not exist: {workspace_path}",
+        )
 
     before = _snapshot_files(workspace_path)
     repo_log = repo_logs_dir(run_dir, instance_id)
@@ -116,13 +120,13 @@ def _process_instance(
         try:
             outcome = runner.run(workspace_path, recipe_id)
         except Exception as exc:  # noqa: BLE001 — per-workspace isolation
-            return {
-                "instance_id": instance_id,
-                "workspace_path": str(workspace_path),
-                "status": "failed",
-                "diff_path": None,
-                "error": str(exc),
-            }
+            return _rewrite_item(
+                instance_id,
+                str(workspace_path),
+                status="failed",
+                diff_path=None,
+                error=str(exc),
+            )
     finally:
         if previous_log_dir is None:
             os.environ.pop("MIGBENCH_LOG_DIR", None)
@@ -130,48 +134,92 @@ def _process_instance(
             os.environ["MIGBENCH_LOG_DIR"] = previous_log_dir
 
     if not isinstance(outcome, RunnerResult):
-        return {
-            "instance_id": instance_id,
-            "workspace_path": str(workspace_path),
-            "status": "failed",
-            "diff_path": None,
-            "error": "runner returned invalid result type",
-        }
+        return _rewrite_item(
+            instance_id,
+            str(workspace_path),
+            status="failed",
+            diff_path=None,
+            error="runner returned invalid result type",
+        )
 
+    telemetry = dict(outcome.telemetry or {})
     if outcome.status == "failed":
-        return {
-            "instance_id": instance_id,
-            "workspace_path": str(workspace_path),
-            "status": "failed",
-            "diff_path": None,
-            "error": outcome.error or "rewrite runner failed",
-        }
+        return _rewrite_item(
+            instance_id,
+            str(workspace_path),
+            status="failed",
+            diff_path=None,
+            error=outcome.error or "rewrite runner failed",
+            telemetry=telemetry,
+        )
 
     after = _snapshot_files(workspace_path)
     diff_text = _build_unified_diff(before, after)
     diff_rel = rewrite_diff_rel(instance_id)
     diff_abs = run_dir / diff_rel
 
+    # Fill telemetry gaps for stub runners that omit fields.
+    pom = workspace_path / "pom.xml"
+    telemetry.setdefault("spring_detected", "spring" in pom.read_text(
+        encoding="utf-8", errors="replace"
+    ).lower() if pom.is_file() else False)
+    telemetry.setdefault(
+        "spring_boot_version_after", read_spring_boot_version(pom)
+    )
+    telemetry.setdefault("java_props_after", read_pom_java_props(pom))
+    telemetry.setdefault("passes", [])
+
     if diff_text:
         diff_abs.parent.mkdir(parents=True, exist_ok=True)
         diff_abs.write_text(diff_text, encoding="utf-8")
-        return {
-            "instance_id": instance_id,
-            "workspace_path": str(workspace_path),
-            "status": "changed",
-            "diff_path": diff_rel,
-            "error": None,
-        }
+        return _rewrite_item(
+            instance_id,
+            str(workspace_path),
+            status="changed",
+            diff_path=diff_rel,
+            error=None,
+            telemetry=telemetry,
+        )
 
     if diff_abs.exists():
         diff_abs.unlink()
-    return {
+    return _rewrite_item(
+        instance_id,
+        str(workspace_path),
+        status="unchanged",
+        diff_path=None,
+        error=None,
+        telemetry=telemetry,
+    )
+
+
+def _rewrite_item(
+    instance_id: str,
+    workspace_path: str,
+    *,
+    status: str,
+    diff_path: str | None,
+    error: str | None,
+    telemetry: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    item: dict[str, Any] = {
         "instance_id": instance_id,
-        "workspace_path": str(workspace_path),
-        "status": "unchanged",
-        "diff_path": None,
-        "error": None,
+        "workspace_path": workspace_path,
+        "status": status,
+        "diff_path": diff_path,
+        "error": error,
+        "passes": (telemetry or {}).get("passes") or [],
+        "spring_detected": bool((telemetry or {}).get("spring_detected")),
+        "spring_boot_version_before": (telemetry or {}).get(
+            "spring_boot_version_before"
+        ),
+        "spring_boot_version_after": (telemetry or {}).get(
+            "spring_boot_version_after"
+        ),
+        "java_props_before": (telemetry or {}).get("java_props_before"),
+        "java_props_after": (telemetry or {}).get("java_props_after"),
     }
+    return item
 
 
 def _is_ignored_relative(relative: str) -> bool:

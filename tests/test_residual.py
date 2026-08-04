@@ -37,7 +37,8 @@ def _pipeline(fixtures_dir: Path, runs_root: Path, run_id: str, *, warning: bool
         run_id=run_id,
     )
     run_dir = runs_root / run_id
-    observe_run(run_dir, checks=[WarningStub()] if warning else None)
+    # Empty checks list avoids default characterize/Java findings for this unit test.
+    observe_run(run_dir, checks=[WarningStub()] if warning else [])
     ledger_run(run_dir)
     return run_dir
 
@@ -51,7 +52,7 @@ def test_residual_empty_when_all_ok(fixtures_dir: Path, runs_root: Path) -> None
     assert result["graphs"][0] == graph
     assert graph["instance_id"] == "known-alpha"
     assert graph["source_artifacts"]["ledger"] == "known-alpha/ledger.json"
-    assert all(n["severity"] in {"warning", "error"} for n in graph["nodes"])
+    assert graph["nodes"] == []
     assert not (run_dir / "residual_graph.json").exists()
     assert (run_dir / "summary.json").is_file()
     assert residual_main(["--run-dir", str(run_dir)]) == 0

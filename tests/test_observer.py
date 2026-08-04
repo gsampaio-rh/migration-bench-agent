@@ -62,7 +62,10 @@ def test_default_ok_with_rewrite_absent(fixtures_dir: Path, runs_root: Path) -> 
         (run_dir / "known-alpha" / "observe.json").read_text(encoding="utf-8")
     )
     assert report["workspaces"][0] == on_disk
-    assert report["checks_run"] == ["workspace_present", "rewrite_diff_present"]
+    assert report["checks_run"][0] == "workspace_present"
+    assert report["checks_run"][1] == "rewrite_diff_present"
+    assert "java17_bytecode" in report["checks_run"]
+    assert "workspace_tests" in report["checks_run"]
     entry = report["workspaces"][0]
     assert entry["status"] == "ok"
     assert entry["error"] is None

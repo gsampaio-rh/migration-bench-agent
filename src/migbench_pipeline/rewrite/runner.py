@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 
 OutcomeStatus = Literal["changed", "unchanged", "failed"]
@@ -16,6 +16,7 @@ class RunnerResult:
 
     status: OutcomeStatus
     error: str | None = None
+    telemetry: dict[str, Any] = field(default_factory=dict)
 
 
 class RewriteRunner(Protocol):

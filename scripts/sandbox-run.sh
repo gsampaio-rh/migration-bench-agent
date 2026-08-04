@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Pipeline: ingest → rewrite → observe → ledger → residual
+# Pipeline: ingest → characterize_baseline → rewrite → characterize_workspace
+#           → observe → ledger → residual → handover
 # Official MigrationBench scoring is external (see docs/external-eval.md).
 # Run id = UTC timestamp + app version.
 # Stage logs live under each repo: <run>/<instance_id>/logs/stages/*.log
@@ -78,7 +79,7 @@ summary = write_summary(
         "started_at": started_at,
         "finished_at": finished_at,
         "total_elapsed_s": total_elapsed,
-        "ends_at": "residual",
+        "ends_at": "handover",
         "stages": stages,
         "external_eval": "docs/external-eval.md",
     },
@@ -202,9 +203,9 @@ PIPELINE_RC=1
 log "pipeline begin run_id=$RUN_ID app_version=$APP_VERSION"
 log "instances=${IDS[*]}"
 log "fixtures=$BENCH_DIR runs_root=$RUNS_ROOT verbose=$MIGBENCH_VERBOSE"
-log "stages: ingest→rewrite→observe→ledger→residual (eval is external)"
+log "stages: ingest→characterize_baseline→rewrite→characterize_workspace→observe→ledger→residual→handover"
 log "stage logs: <run>/<instance_id>/logs/stages/ (no run-root logs/)"
-log "expect slow stage: rewrite (OpenRewrite / Maven)"
+log "expect slow stages: characterize + rewrite (Maven / OpenRewrite)"
 
 INGEST_ARGS=(--runs-root "$RUNS_ROOT" --fixtures-dir "$BENCH_DIR" --run-id "$RUN_ID")
 for id in "${IDS[@]}"; do
@@ -225,11 +226,32 @@ fi
 
 PIPELINE_RC=0
 for id in "${IDS[@]}"; do
+  set +e
+  stage_repo "$id" characterize_baseline migbench-characterize \
+    --run-dir "$RUN_DIR" --target baseline --instance-id "$id"
+  rc=$?
+  set -e
+  if [[ "$rc" -ne 0 ]]; then PIPELINE_RC=$rc; fi
+
+  set +e
+  stage_repo "$id" rewrite migbench-rewrite \
+    --run-dir "$RUN_DIR" --instance-id "$id"
+  rc=$?
+  set -e
+  if [[ "$rc" -ne 0 ]]; then PIPELINE_RC=$rc; fi
+
+  set +e
+  stage_repo "$id" characterize_workspace migbench-characterize \
+    --run-dir "$RUN_DIR" --target workspace --instance-id "$id"
+  rc=$?
+  set -e
+  if [[ "$rc" -ne 0 ]]; then PIPELINE_RC=$rc; fi
+
   for pair in \
-    "rewrite:migbench-rewrite" \
     "observe:migbench-observe" \
     "ledger:migbench-ledger" \
-    "residual:migbench-residual"
+    "residual:migbench-residual" \
+    "handover:migbench-handover"
   do
     name="${pair%%:*}"
     cmd="${pair##*:}"
@@ -244,7 +266,7 @@ for id in "${IDS[@]}"; do
 done
 
 TOTAL=$(( $(date +%s) - PIPELINE_START ))
-log "pipeline end total_elapsed=${TOTAL}s pipeline_exit=$PIPELINE_RC (stopped at residual)"
+log "pipeline end total_elapsed=${TOTAL}s pipeline_exit=$PIPELINE_RC (stopped at handover)"
 write_run_summary "$PIPELINE_RC" "$TOTAL"
 
 echo

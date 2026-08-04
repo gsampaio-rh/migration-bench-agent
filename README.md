@@ -216,14 +216,17 @@ runs/<timestamp>-v<version>/
     workspace/
     baseline/
     logs/
-      stages/             # ingest, rewrite, observe, ledger, residual
+      stages/             # ingest, characterize_*, rewrite, observe, ledger, residual, handover
       maven/              # OpenRewrite / Maven streams
     artifacts/rewrite.diff
     ingest.json
+    characterize_baseline.json
     rewrite.json
+    characterize_workspace.json
     observe.json
     ledger.json
     residual_graph.json
+    handover.json         # single agent-facing contract
 ```
 
 Environment:

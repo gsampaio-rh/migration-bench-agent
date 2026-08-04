@@ -5,11 +5,8 @@ Pinned coordinates follow OpenRewrite docs / Maven Central latest stables as of
 
 - plugin: ``org.openrewrite.maven:rewrite-maven-plugin:6.45.0``
 - Java migrate: ``org.openrewrite.recipe:rewrite-migrate-java:3.41.0``
-  recipes ``UpgradeBuildToJava17`` then ``UpgradeToJava17``
-  (docs: https://docs.openrewrite.org/recipes/java/migrate/upgradetojava17)
 - Spring Boot: ``org.openrewrite.recipe:rewrite-spring:6.36.0``
-  recipe ``org.openrewrite.java.spring.boot3.UpgradeSpringBoot_3_3``
-  (docs: https://docs.openrewrite.org/running-recipes/popular-recipe-guides/migrate-to-spring-3)
+  chain ``UpgradeSpringBoot_2_7`` → ``_3_0`` → ``_3_3`` when Boot &lt; 3
 
 Java recipes run in a first Maven pass; Spring (when detected) runs in a second
 pass so a Spring hang/failure cannot block the Java 17 build bump. After
@@ -23,16 +20,26 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from migbench_pipeline.rewrite.core import DEFAULT_RECIPE_ID
 from migbench_pipeline.rewrite.runner import RunnerResult
 from migbench_pipeline.util.maven_exec import run_maven
+from migbench_pipeline.util.pom_inspect import (
+    looks_like_spring_pom_text,
+    read_pom_java_props,
+    read_spring_boot_version,
+    spring_boot_major,
+)
 
 REWRITE_MAVEN_PLUGIN = "org.openrewrite.maven:rewrite-maven-plugin:6.45.0"
 REWRITE_MIGRATE_JAVA = "org.openrewrite.recipe:rewrite-migrate-java:3.41.0"
 REWRITE_SPRING = "org.openrewrite.recipe:rewrite-spring:6.36.0"
 JAVA_BUILD_RECIPE = "org.openrewrite.java.migrate.UpgradeBuildToJava17"
-SPRING_BOOT_RECIPE = "org.openrewrite.java.spring.boot3.UpgradeSpringBoot_3_3"
+SPRING_BOOT_2_7 = "org.openrewrite.java.spring.boot2.UpgradeSpringBoot_2_7"
+SPRING_BOOT_3_0 = "org.openrewrite.java.spring.boot3.UpgradeSpringBoot_3_0"
+SPRING_BOOT_3_3 = "org.openrewrite.java.spring.boot3.UpgradeSpringBoot_3_3"
+SPRING_BOOT_RECIPE = SPRING_BOOT_3_3  # alias for tests / docs
 
 _LEGACY_JAVA_VALUES = frozenset(
     {
@@ -67,13 +74,30 @@ def looks_like_spring_pom(workspace_path: Path) -> bool:
     pom = workspace_path / "pom.xml"
     if not pom.is_file():
         return False
-    text = pom.read_text(encoding="utf-8", errors="replace").lower()
-    return "spring-boot" in text or "springframework" in text
+    return looks_like_spring_pom_text(
+        pom.read_text(encoding="utf-8", errors="replace")
+    )
+
+
+def spring_recipes_for_pom(workspace_path: Path) -> list[str]:
+    """Recipe chain for Spring Boot upgrade toward 3.3."""
+    version = read_spring_boot_version(workspace_path / "pom.xml")
+    major = spring_boot_major(version)
+    if major is None or major < 3:
+        return [SPRING_BOOT_2_7, SPRING_BOOT_3_0, SPRING_BOOT_3_3]
+    if major == 3:
+        # Already on Boot 3.x — nudge toward 3.3 recipes.
+        return [SPRING_BOOT_3_3]
+    return [SPRING_BOOT_3_3]
 
 
 def resolve_active_recipes(workspace_path: Path, recipe_id: str) -> list[str]:
     """Flat recipe list for auto/default (Java build → Java17 → optional Spring)."""
-    return [recipe for pass_recipes in resolve_recipe_passes(workspace_path, recipe_id) for recipe in pass_recipes]
+    return [
+        recipe
+        for pass_recipes in resolve_recipe_passes(workspace_path, recipe_id)
+        for recipe in pass_recipes
+    ]
 
 
 def resolve_recipe_passes(workspace_path: Path, recipe_id: str) -> list[list[str]]:
@@ -81,7 +105,7 @@ def resolve_recipe_passes(workspace_path: Path, recipe_id: str) -> list[list[str
     if recipe_id in {DEFAULT_RECIPE_ID, "auto"}:
         java_pass = [JAVA_BUILD_RECIPE, DEFAULT_RECIPE_ID]
         if looks_like_spring_pom(workspace_path):
-            return [java_pass, [SPRING_BOOT_RECIPE]]
+            return [java_pass, spring_recipes_for_pom(workspace_path)]
         return [java_pass]
     recipes = [part.strip() for part in recipe_id.split(",") if part.strip()]
     return [recipes] if recipes else []
@@ -135,10 +159,7 @@ def bump_java17_in_pom(text: str) -> tuple[str, bool]:
 
 
 def ensure_java17_build_props(workspace_path: Path) -> bool:
-    """If pom.xml still pins a pre-17 Java, rewrite props/compiler tags to 17.
-
-    Returns True when the POM file was modified.
-    """
+    """If pom.xml still pins a pre-17 Java, rewrite props/compiler tags to 17."""
     pom = workspace_path / "pom.xml"
     if not pom.is_file():
         return False
@@ -148,6 +169,13 @@ def ensure_java17_build_props(workspace_path: Path) -> bool:
         return False
     pom.write_text(updated, encoding="utf-8")
     return True
+
+
+def _pom_fingerprint(workspace_path: Path) -> str:
+    pom = workspace_path / "pom.xml"
+    if not pom.is_file():
+        return ""
+    return pom.read_text(encoding="utf-8", errors="replace")
 
 
 class MavenOpenRewriteRunner:
@@ -171,20 +199,70 @@ class MavenOpenRewriteRunner:
         if not passes:
             return RunnerResult(status="failed", error="no OpenRewrite recipes resolved")
 
+        spring_detected = looks_like_spring_pom(workspace_path)
+        boot_before = read_spring_boot_version(workspace_path / "pom.xml")
+        java_before = read_pom_java_props(workspace_path / "pom.xml")
+        pass_records: list[dict[str, Any]] = []
+
         for pass_index, recipes in enumerate(passes):
-            result = self._run_pass(workspace_path, recipes)
-            if result is not None:
-                # Java (first) pass is required; later passes (Spring) are best-effort.
+            name = "java" if pass_index == 0 else "spring"
+            before_fp = _pom_fingerprint(workspace_path)
+            failure = self._run_pass(workspace_path, recipes)
+            after_fp = _pom_fingerprint(workspace_path)
+            changes_detected = before_fp != after_fp
+            if failure is not None:
+                pass_records.append(
+                    {
+                        "name": name,
+                        "recipes": recipes,
+                        "exit_code": 1,
+                        "changes_detected": changes_detected,
+                        "error": failure.error,
+                        "timed_out": "timed out" in (failure.error or "").lower(),
+                    }
+                )
                 if pass_index == 0:
-                    return result
+                    return RunnerResult(
+                        status="failed",
+                        error=failure.error,
+                        telemetry=_telemetry(
+                            pass_records,
+                            spring_detected,
+                            boot_before,
+                            read_spring_boot_version(workspace_path / "pom.xml"),
+                            java_before,
+                            read_pom_java_props(workspace_path / "pom.xml"),
+                        ),
+                    )
+                # Spring pass best-effort: keep going to Java fallback.
                 break
+            pass_records.append(
+                {
+                    "name": name,
+                    "recipes": recipes,
+                    "exit_code": 0,
+                    "changes_detected": changes_detected,
+                    "error": None,
+                    "timed_out": False,
+                }
+            )
 
         ensure_java17_build_props(workspace_path)
-        # Disk-level before/after comparison in rewrite_run decides changed vs unchanged.
-        return RunnerResult(status="unchanged")
+        boot_after = read_spring_boot_version(workspace_path / "pom.xml")
+        java_after = read_pom_java_props(workspace_path / "pom.xml")
+        return RunnerResult(
+            status="unchanged",
+            telemetry=_telemetry(
+                pass_records,
+                spring_detected,
+                boot_before,
+                boot_after,
+                java_before,
+                java_after,
+            ),
+        )
 
     def _run_pass(self, workspace_path: Path, recipes: list[str]) -> RunnerResult | None:
-        """Run one ``rewrite:run`` pass. Returns a failed RunnerResult, or None on success."""
         command = [
             self._mvn_bin,
             "-B",
@@ -214,3 +292,21 @@ class MavenOpenRewriteRunner:
                 ),
             )
         return None
+
+
+def _telemetry(
+    passes: list[dict[str, Any]],
+    spring_detected: bool,
+    boot_before: str | None,
+    boot_after: str | None,
+    java_before: dict[str, str | None],
+    java_after: dict[str, str | None],
+) -> dict[str, Any]:
+    return {
+        "passes": passes,
+        "spring_detected": spring_detected,
+        "spring_boot_version_before": boot_before,
+        "spring_boot_version_after": boot_after,
+        "java_props_before": java_before,
+        "java_props_after": java_after,
+    }

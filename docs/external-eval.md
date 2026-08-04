@@ -1,7 +1,7 @@
 # External MigrationBench evaluation
 
-This pipeline **stops at residual**. Official MigrationBench min/max scoring is
-**not** implemented here.
+This pipeline **stops at handover** (`handover.json` per repo for a residual
+agent). Official MigrationBench min/max scoring is **not** implemented here.
 
 | Piece | Where |
 |---|---|

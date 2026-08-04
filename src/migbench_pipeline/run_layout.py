@@ -12,14 +12,17 @@ root. Stage artifacts and logs for an instance live inside its package.
         workspace/
         baseline/
         logs/
-          stages/{ingest,rewrite,observe,ledger,residual}.log
+          stages/{ingest,characterize_*,rewrite,observe,ledger,residual,handover}.log
           maven/
         artifacts/rewrite.diff
         ingest.json
+        characterize_baseline.json
         rewrite.json
+        characterize_workspace.json
         observe.json
         ledger.json
         residual_graph.json
+        handover.json
 """
 
 from __future__ import annotations
@@ -41,6 +44,9 @@ REWRITE_NAME = "rewrite.json"
 OBSERVE_NAME = "observe.json"
 LEDGER_NAME = "ledger.json"
 RESIDUAL_NAME = "residual_graph.json"
+CHARACTERIZE_BASELINE_NAME = "characterize_baseline.json"
+CHARACTERIZE_WORKSPACE_NAME = "characterize_workspace.json"
+HANDOVER_NAME = "handover.json"
 
 # Directories at run root that are not repo packages.
 _RUN_ROOT_RESERVED = frozenset({"logs", "artifacts", "eval"})
@@ -143,6 +149,7 @@ def write_summary(
         observe = read_repo_json(run_dir, instance_id, OBSERVE_NAME)
         ledger = read_repo_json(run_dir, instance_id, LEDGER_NAME)
         residual = read_repo_json(run_dir, instance_id, RESIDUAL_NAME)
+        handover = read_repo_json(run_dir, instance_id, HANDOVER_NAME)
         repos.append(
             {
                 "instance_id": instance_id,
@@ -150,6 +157,7 @@ def write_summary(
                 "observe_status": (observe or {}).get("status"),
                 "ledger_passed": (ledger or {}).get("passed"),
                 "residual_nodes": len((residual or {}).get("nodes") or []),
+                "handover_tasks": len((handover or {}).get("tasks") or []),
             }
         )
 
