@@ -63,8 +63,20 @@ def main(
         print(f"rewrite error: {exc}", file=sys.stderr)
         return 1
 
-    failed = any(item["status"] == "failed" for item in result["workspaces"])
-    return 1 if failed else 0
+    # Per-workspace status=failed is a recorded outcome (rewrite.json written),
+    # not a stage abort — same soft-fail pattern as characterize. Residual agent
+    # consumes failed rewrite as work; pipeline continues to handover.
+    failed_ids = [
+        item["instance_id"]
+        for item in result["workspaces"]
+        if item.get("status") == "failed"
+    ]
+    if failed_ids:
+        print(
+            "rewrite recorded status=failed for: " + ", ".join(failed_ids),
+            file=sys.stderr,
+        )
+    return 0
 
 
 if __name__ == "__main__":

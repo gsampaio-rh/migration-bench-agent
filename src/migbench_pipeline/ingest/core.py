@@ -16,8 +16,11 @@ from migbench_pipeline.ingest.fixtures import (
 )
 from migbench_pipeline.run_layout import (
     INGEST_NAME,
+    RUN_ROOT_RESERVED,
+    SUMMARY_NAME,
     baseline_dir,
     repo_artifacts_dir,
+    repo_dir,
     repo_logs_dir,
     workspace_dir,
     write_repo_json,
@@ -32,10 +35,13 @@ def ingest_instances(
     fixtures_dir: Path,
     run_id: str | None = None,
 ) -> dict[str, Any]:
-    """Materialize instances into per-repo packages under a new run.
+    """Materialize instances into per-repo packages under a run directory.
 
-    Writes ``<instance_id>/ingest.json`` and a thin root ``summary.json``.
-    Failures leave no success artifacts for the attempted run.
+    The run dir may already exist with bootstrap-only content (reserved root
+    names such as ``logs/`` for fetch/pipeline logs). Populated runs are
+    refused. Writes ``<instance_id>/ingest.json`` and a thin root
+    ``summary.json``. On failure, removes packages created for this attempt
+    but keeps bootstrap logs.
     """
     _validate_instance_ids(instance_ids)
     fixtures_dir = fixtures_dir.resolve()
@@ -45,20 +51,19 @@ def ingest_instances(
     runs_root = runs_root.resolve()
     runs_root.mkdir(parents=True, exist_ok=True)
 
-    resolved_run_id = run_id or _new_run_id()
-    run_dir = runs_root / resolved_run_id
-    if run_dir.exists():
-        raise IngestError(
-            f"Run directory already exists: {run_dir} "
-            "(refusing to overwrite; choose a new run_id)"
-        )
-
     bundles: list[tuple[str, Path, list[Path]]] = []
     for instance_id in instance_ids:
         instance_dir = resolve_instance_dir(fixtures_dir, instance_id)
         bundles.append((instance_id, instance_dir, list_bundle_files(instance_dir)))
 
-    run_dir.mkdir(parents=False, exist_ok=False)
+    resolved_run_id = run_id or _new_run_id()
+    run_dir = runs_root / resolved_run_id
+    bootstrap_preexisted = run_dir.exists()
+    if bootstrap_preexisted:
+        _ensure_bootstrap_only(run_dir)
+    else:
+        run_dir.mkdir(parents=False, exist_ok=False)
+
     workspaces: list[dict[str, str]] = []
     created_at = datetime.now(timezone.utc).isoformat()
     try:
@@ -107,9 +112,49 @@ def ingest_instances(
             "summary": summary,
         }
     except Exception:
-        if run_dir.exists():
-            shutil.rmtree(run_dir)
+        _cleanup_failed_ingest(
+            run_dir,
+            instance_ids=instance_ids,
+            keep_bootstrap=bootstrap_preexisted,
+        )
         raise
+
+
+def _ensure_bootstrap_only(run_dir: Path) -> None:
+    """Allow a pre-created run dir that only has reserved root entries (e.g. logs/)."""
+    unexpected: list[str] = []
+    for child in sorted(run_dir.iterdir()):
+        if child.name in RUN_ROOT_RESERVED:
+            continue
+        if child.name == SUMMARY_NAME:
+            unexpected.append(child.name)
+            continue
+        unexpected.append(child.name)
+    if unexpected:
+        raise IngestError(
+            f"Run directory already exists: {run_dir} "
+            f"(refusing to overwrite; non-bootstrap entries: {', '.join(unexpected)})"
+        )
+
+
+def _cleanup_failed_ingest(
+    run_dir: Path,
+    *,
+    instance_ids: list[str],
+    keep_bootstrap: bool,
+) -> None:
+    if not run_dir.exists():
+        return
+    if not keep_bootstrap:
+        shutil.rmtree(run_dir)
+        return
+    for instance_id in instance_ids:
+        package = repo_dir(run_dir, instance_id)
+        if package.exists():
+            shutil.rmtree(package)
+    summary_path = run_dir / SUMMARY_NAME
+    if summary_path.is_file():
+        summary_path.unlink()
 
 
 def _validate_instance_ids(instance_ids: list[str]) -> None:

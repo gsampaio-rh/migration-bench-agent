@@ -3,7 +3,8 @@
 #           → observe → ledger → residual → handover
 # Official MigrationBench scoring is external (see docs/external-eval.md).
 # Run id = UTC timestamp + app version.
-# Stage logs live under each repo: <run>/<instance_id>/logs/stages/*.log
+# Shared logs: <run>/logs/{pipeline.log,fetch.log,stages/}
+# Per-repo stage logs: <run>/<instance_id>/logs/stages/*.log
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -22,12 +23,12 @@ STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 RUN_ID="${MIGBENCH_RUN_ID:-${STAMP}-v${APP_VERSION}}"
 RUN_DIR="$RUNS_ROOT/$RUN_ID"
-STAGING_DIR="$RUNS_ROOT/.staging-${RUN_ID}"
-META_STAGES_JSONL="$STAGING_DIR/stages.jsonl"
+RUN_LOGS_DIR="$RUN_DIR/logs"
+META_STAGES_JSONL="$RUN_LOGS_DIR/stages.jsonl"
 
-mkdir -p "$RUNS_ROOT" "$STAGING_DIR"
-: >"$STAGING_DIR/pipeline.log"
-: >"$META_STAGES_JSONL"
+mkdir -p "$RUNS_ROOT" "$RUN_LOGS_DIR/stages"
+: >>"$RUN_LOGS_DIR/pipeline.log"
+: >>"$META_STAGES_JSONL"
 
 log() {
   local ts line
@@ -39,7 +40,7 @@ log() {
   fi
 }
 
-PIPELINE_LOG="$STAGING_DIR/pipeline.log"
+PIPELINE_LOG="$RUN_LOGS_DIR/pipeline.log"
 
 write_run_summary() {
   local finished_at pipeline_exit total_elapsed
@@ -117,30 +118,30 @@ stage_repo() {
   set +e
   "$@" 2>&1 | tee -a "$stage_log" "$PIPELINE_LOG"
   rc=${PIPESTATUS[0]}
-  set -e
   end="$(date +%s)"
   elapsed=$((end - start))
   log "STAGE $name [$instance_id]: done exit=$rc elapsed=${elapsed}s"
   printf '%s\n' \
     "{\"name\":\"$name\",\"instance_id\":\"$instance_id\",\"exit\":$rc,\"elapsed_s\":$elapsed,\"log\":\"$rel_log\"}" \
     >>"$META_STAGES_JSONL"
+  # Keep set +e through return: with set -e, `return 1` aborts the whole script.
   return "$rc"
 }
 
-# One-shot stage (ingest creates the whole run); then fan-out log per repo.
+# One-shot stage (ingest creates packages into a bootstrap run dir); then fan-out log.
 stage_ingest() {
   local name="ingest"
-  local start end elapsed rc stage_log
-  mkdir -p "$STAGING_DIR/stages"
-  stage_log="$STAGING_DIR/stages/${name}.log"
+  local start end elapsed rc stage_log rel_log
+  rel_log="logs/stages/${name}.log"
+  stage_log="$RUN_DIR/$rel_log"
+  mkdir -p "$(dirname "$stage_log")"
   : >"$stage_log"
   log "STAGE $name: start $*"
-  log "STAGE $name: log=staging (fan-out to each <repo>/logs/stages/ after success)"
+  log "STAGE $name: log=$rel_log (fan-out to each <repo>/logs/stages/ after success)"
   start="$(date +%s)"
   set +e
   "$@" 2>&1 | tee -a "$stage_log" "$PIPELINE_LOG"
   rc=${PIPESTATUS[0]}
-  set -e
   end="$(date +%s)"
   elapsed=$((end - start))
   log "STAGE $name: done exit=$rc elapsed=${elapsed}s"
@@ -153,9 +154,10 @@ stage_ingest() {
     done
   else
     printf '%s\n' \
-      "{\"name\":\"$name\",\"exit\":$rc,\"elapsed_s\":$elapsed,\"log\":\"staging/stages/${name}.log\"}" \
+      "{\"name\":\"$name\",\"exit\":$rc,\"elapsed_s\":$elapsed,\"log\":\"$rel_log\"}" \
       >>"$META_STAGES_JSONL"
   fi
+  # Keep set +e through return: with set -e, `return 1` aborts the whole script.
   return "$rc"
 }
 
@@ -204,7 +206,7 @@ log "pipeline begin run_id=$RUN_ID app_version=$APP_VERSION"
 log "instances=${IDS[*]}"
 log "fixtures=$BENCH_DIR runs_root=$RUNS_ROOT verbose=$MIGBENCH_VERBOSE"
 log "stages: ingest→characterize_baseline→rewrite→characterize_workspace→observe→ledger→residual→handover"
-log "stage logs: <run>/<instance_id>/logs/stages/ (no run-root logs/)"
+log "shared logs: <run>/logs/ ; per-repo stage logs: <run>/<instance_id>/logs/stages/"
 log "expect slow stages: characterize + rewrite (Maven / OpenRewrite)"
 
 INGEST_ARGS=(--runs-root "$RUNS_ROOT" --fixtures-dir "$BENCH_DIR" --run-id "$RUN_ID")
@@ -220,8 +222,13 @@ set -e
 if [[ "$INGEST_RC" -ne 0 ]]; then
   log "ingest failed — persisting summary if any packages exist"
   write_run_summary "$INGEST_RC" "$(( $(date +%s) - PIPELINE_START ))"
-  rm -rf "$STAGING_DIR"
   exit "$INGEST_RC"
+fi
+
+# Persist corpus selection after ingest (run dir may already hold logs/).
+if [[ -f "$BENCH_DIR/selected.json" ]]; then
+  cp "$BENCH_DIR/selected.json" "$RUN_DIR/corpus.json"
+  log "corpus selection copied to $RUN_DIR/corpus.json"
 fi
 
 PIPELINE_RC=0
@@ -276,8 +283,11 @@ if [[ -f "$RUN_DIR/summary.json" ]]; then
 else
   log "  MISSING summary.json"
 fi
-if [[ -d "$RUN_DIR/logs" ]]; then
-  log "  WARN unexpected run-root logs/ (should be per-repo only)"
+if [[ -f "$RUN_LOGS_DIR/fetch.log" ]]; then
+  log "  OK  logs/fetch.log"
+fi
+if [[ -f "$PIPELINE_LOG" ]]; then
+  log "  OK  logs/pipeline.log"
 fi
 for repo in "$RUN_DIR"/*/workspace; do
   [[ -d "$repo" ]] || continue
@@ -288,5 +298,4 @@ done
 log "Official MigrationBench eval is external — see docs/external-eval.md"
 log "  ./scripts/export-migrationbench-predictions.sh $RUN_DIR"
 
-rm -rf "$STAGING_DIR"
 exit "$PIPELINE_RC"

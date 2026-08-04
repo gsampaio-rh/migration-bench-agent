@@ -157,6 +157,27 @@ def test_existing_run_id_fails_without_overwrite(
     assert first["instance_ids"] == ["known-alpha"]
 
 
+def test_bootstrap_logs_dir_is_reused_and_preserved(
+    fixtures_dir: Path, runs_root: Path
+) -> None:
+    run_dir = runs_root / "run-bootstrap"
+    fetch_log = run_dir / "logs" / "fetch.log"
+    fetch_log.parent.mkdir(parents=True)
+    fetch_log.write_text("fetch ok\n", encoding="utf-8")
+
+    manifest = ingest_instances(
+        ["known-alpha"],
+        runs_root=runs_root,
+        fixtures_dir=fixtures_dir,
+        run_id="run-bootstrap",
+    )
+
+    assert manifest["instance_ids"] == ["known-alpha"]
+    assert fetch_log.read_text(encoding="utf-8") == "fetch ok\n"
+    assert (run_dir / "known-alpha" / "workspace").is_dir()
+    assert (run_dir / "summary.json").is_file()
+
+
 def test_missing_runs_root_is_created(fixtures_dir: Path, tmp_path: Path) -> None:
     runs_root = tmp_path / "nested" / "runs"
     assert not runs_root.exists()

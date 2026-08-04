@@ -114,12 +114,19 @@ def test_multi_workspace_partial_failure(fixtures_dir: Path, runs_root: Path) ->
     assert by_id["known-beta"]["status"] == "failed"
     assert "boom:known-beta" in (by_id["known-beta"]["error"] or "")
     assert (run_dir / "known-alpha" / "rewrite.json").is_file()
+    # Soft-fail: recorded status=failed still exits 0 (artifact written).
     assert (
         rewrite_main(
             ["--run-dir", str(run_dir)],
             runner=SelectiveFailStubRunner(fail_id="known-beta"),
         )
-        == 1
+        == 0
+    )
+    assert (
+        json.loads((run_dir / "known-beta" / "rewrite.json").read_text(encoding="utf-8"))[
+            "status"
+        ]
+        == "failed"
     )
 
 
@@ -160,7 +167,8 @@ def test_missing_workspace_path_recorded_failed(
     assert result["workspaces"][0]["status"] == "failed"
     assert "does not exist" in (result["workspaces"][0]["error"] or "")
     assert (run_dir / "known-alpha" / "rewrite.json").is_file()
-    assert rewrite_main(["--run-dir", str(run_dir)], runner=MutatingStubRunner()) == 1
+    # Soft-fail: missing workspace is recorded; CLI exits 0.
+    assert rewrite_main(["--run-dir", str(run_dir)], runner=MutatingStubRunner()) == 0
 
 
 def test_rerun_overwrites_result_and_diff(

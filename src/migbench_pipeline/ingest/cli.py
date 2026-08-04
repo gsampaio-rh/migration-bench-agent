@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--run-id",
         default=None,
-        help="Optional explicit run id. Fails if the run directory already exists.",
+        help="Optional explicit run id. Fails if the run dir already has packages (bootstrap logs/ ok).",
     )
     parser.add_argument(
         "--runs-root",

@@ -1,12 +1,18 @@
 """Per-repo package layout under ``runs/<run_id>/<instance_id>/``.
 
-Only a thin ``summary.json`` (and optional external ``eval/``) live at the run
-root. Stage artifacts and logs for an instance live inside its package.
+Run-root holds thin rollup files plus shared pipeline logs. Per-instance stage
+artifacts and Maven logs live inside each package.
 
 ::
 
     runs/<run_id>/
       summary.json                  # simple rollup only
+      corpus.json                   # optional locked selection record
+      logs/
+        fetch.log                   # bench materialization (podman path)
+        pipeline.log                # sandbox orchestrator transcript
+        stages.jsonl                # stage timing metadata
+        stages/ingest.log           # shared ingest before per-repo fan-out
       eval/                         # optional external Amazon scoring
       <instance_id>/
         workspace/
@@ -48,8 +54,8 @@ CHARACTERIZE_BASELINE_NAME = "characterize_baseline.json"
 CHARACTERIZE_WORKSPACE_NAME = "characterize_workspace.json"
 HANDOVER_NAME = "handover.json"
 
-# Directories at run root that are not repo packages.
-_RUN_ROOT_RESERVED = frozenset({"logs", "artifacts", "eval"})
+# Directories at run root that are not repo packages (bootstrap-safe for ingest).
+RUN_ROOT_RESERVED = frozenset({"logs", "artifacts", "eval"})
 
 
 def repo_dir(run_dir: Path, instance_id: str) -> Path:
@@ -87,7 +93,7 @@ def list_instance_ids(run_dir: Path) -> list[str]:
         return []
     ids: list[str] = []
     for child in sorted(run_dir.iterdir()):
-        if not child.is_dir() or child.name in _RUN_ROOT_RESERVED:
+        if not child.is_dir() or child.name in RUN_ROOT_RESERVED:
             continue
         if (child / WORKSPACE_DIRNAME).is_dir():
             ids.append(child.name)
