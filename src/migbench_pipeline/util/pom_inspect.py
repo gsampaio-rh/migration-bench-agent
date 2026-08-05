@@ -11,6 +11,42 @@ def strip_xml_namespace(text: str) -> str:
     return re.sub(r'\sxmlns="[^"]+"', "", text, count=1)
 
 
+_PROJECT_SINGLETON_TAGS = frozenset(
+    {
+        "modelVersion",
+        "groupId",
+        "artifactId",
+        "version",
+        "packaging",
+        "parent",
+    }
+)
+
+
+def validate_pom_text(text: str) -> str | None:
+    """Return an error message if POM text is unsafe to write, else None.
+
+    Checks well-formed XML, ``<project>`` root, and no duplicate direct
+    children for Maven identity tags (still well-formed XML can break Maven).
+    """
+    try:
+        root = ET.fromstring(strip_xml_namespace(text))
+    except ET.ParseError as exc:
+        return f"edit rejected: POM not well-formed XML ({exc})"
+    tag = root.tag.split("}")[-1]
+    if tag != "project":
+        return "edit rejected: POM root must be <project>"
+    counts: dict[str, int] = {}
+    for child in list(root):
+        child_tag = child.tag.split("}")[-1]
+        if child_tag not in _PROJECT_SINGLETON_TAGS:
+            continue
+        counts[child_tag] = counts.get(child_tag, 0) + 1
+        if counts[child_tag] > 1:
+            return f"edit rejected: duplicate <{child_tag}> under <project>"
+    return None
+
+
 def read_pom_java_props(pom: Path) -> dict[str, str | None]:
     props: dict[str, str | None] = {
         "java.version": None,

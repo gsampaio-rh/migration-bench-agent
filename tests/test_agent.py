@@ -112,6 +112,7 @@ def test_quality_gate_fails_on_boot2_even_if_majors_and_mvn_ok(tmp_path: Path) -
         workspace=paths.workspace,
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
     )
     by_id = {r["id"]: r for r in results}
     assert by_id["mvn_verify"]["ok"] is True
@@ -139,6 +140,7 @@ def test_quality_gate_passes_boot3_majors_mvn(tmp_path: Path) -> None:
         workspace=paths.workspace,
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
     )
     state = {
         "tasks": [
@@ -231,6 +233,59 @@ def test_edit_file_missing_path_returns_tool_error(tmp_path: Path) -> None:
     assert "cannot edit" in out["error"]
 
 
+def test_edit_file_pom_property_bump_ok(tmp_path: Path) -> None:
+    handover, paths = _layout(tmp_path)
+    ex = ToolExecutor(paths=paths, handover=handover)
+    out = ex.execute(
+        "edit_file",
+        {
+            "path": "pom.xml",
+            "old_string": "<java.version>17</java.version>",
+            "new_string": "<java.version>21</java.version>",
+        },
+    )
+    assert out["ok"] is True
+    text = (paths.workspace / "pom.xml").read_text(encoding="utf-8")
+    assert "<java.version>21</java.version>" in text
+
+
+def test_edit_file_pom_broken_xml_rejected(tmp_path: Path) -> None:
+    handover, paths = _layout(tmp_path)
+    before = (paths.workspace / "pom.xml").read_text(encoding="utf-8")
+    ex = ToolExecutor(paths=paths, handover=handover)
+    out = ex.execute(
+        "edit_file",
+        {
+            "path": "pom.xml",
+            "old_string": "<artifactId>demo</artifactId>",
+            "new_string": "<artifactId>demo</artifactId><unclosed>",
+        },
+    )
+    assert out["ok"] is False
+    assert "well-formed" in out["error"]
+    assert (paths.workspace / "pom.xml").read_text(encoding="utf-8") == before
+
+
+def test_edit_file_pom_duplicate_artifact_id_rejected(tmp_path: Path) -> None:
+    handover, paths = _layout(tmp_path)
+    before = (paths.workspace / "pom.xml").read_text(encoding="utf-8")
+    ex = ToolExecutor(paths=paths, handover=handover)
+    out = ex.execute(
+        "edit_file",
+        {
+            "path": "pom.xml",
+            "old_string": "<artifactId>demo</artifactId>",
+            "new_string": (
+                "<artifactId>demo</artifactId>\n  <artifactId>demo-dup</artifactId>"
+            ),
+        },
+    )
+    assert out["ok"] is False
+    assert "duplicate" in out["error"]
+    assert "artifactId" in out["error"]
+    assert (paths.workspace / "pom.xml").read_text(encoding="utf-8") == before
+
+
 class _TimeoutProvider:
     """Provider that raises TimeoutError on first complete (after retries exhausted)."""
 
@@ -250,6 +305,7 @@ def test_provider_timeout_writes_result_json(tmp_path: Path) -> None:
         provider=_TimeoutProvider(),  # type: ignore[arg-type]
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] == "provider_timeout"
@@ -275,6 +331,7 @@ def test_fake_repair_passes(tmp_path: Path) -> None:
         provider=FakeProvider(script="repair"),
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] == "passed"
@@ -298,6 +355,7 @@ def test_fake_escalate(tmp_path: Path) -> None:
         provider=FakeProvider(script="escalate"),
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] == "escalated"
@@ -381,3 +439,70 @@ def test_context_prepare_does_not_keep_huge_tool_payloads() -> None:
     assert huge not in joined
     assert "cleared tool_result" in joined
     assert estimate_chars(prepared) < estimate_chars(messages)
+
+
+def test_mvn_verify_fails_when_exit_ok_but_zero_tests(tmp_path: Path) -> None:
+    handover, paths = _layout(tmp_path, boot="3.2.0")
+    results = run_goal_verifiers(
+        handover,
+        workspace=paths.workspace,
+        majors_override=[61],
+        mvn_exit_override=0,
+        num_tests_override=0,
+    )
+    by_id = {r["id"]: r for r in results}
+    assert by_id["mvn_verify"]["ok"] is False
+    assert by_id["mvn_verify"]["error_type"] == "ZERO_TESTS_DISCOVERED"
+    assert by_id["mvn_verify"]["num_tests"] == 0
+    assert "next_actions" in by_id["mvn_verify"]
+
+
+def test_mvn_verify_counts_surefire_xml(tmp_path: Path) -> None:
+    handover, paths = _layout(tmp_path, boot="3.2.0")
+    reports = paths.workspace / "target" / "surefire-reports"
+    reports.mkdir(parents=True)
+    (reports / "TEST-Demo.xml").write_text(
+        """<?xml version="1.0"?>
+<testsuite>
+  <testcase classname="Demo" name="ok"/>
+  <testcase classname="Demo" name="also"/>
+</testsuite>
+""",
+        encoding="utf-8",
+    )
+    results = run_goal_verifiers(
+        handover,
+        workspace=paths.workspace,
+        majors_override=[61],
+        mvn_exit_override=0,
+    )
+    by_id = {r["id"]: r for r in results}
+    assert by_id["mvn_verify"]["ok"] is True
+    assert by_id["mvn_verify"]["num_tests"] == 2
+
+
+def test_fail_continue_zero_tests_is_incisive(tmp_path: Path) -> None:
+    from migbench_agent.messages.prompts import fail_continue_user_message
+
+    msg = fail_continue_user_message(
+        failed_ids=["mvn_verify"],
+        open_ids=[],
+        last_quality_gate={
+            "passed": False,
+            "verifiers": [
+                {
+                    "id": "mvn_verify",
+                    "ok": False,
+                    "exit_code": 0,
+                    "num_tests": 0,
+                    "surefire_reports": "none",
+                    "error_type": "ZERO_TESTS_DISCOVERED",
+                }
+            ],
+        },
+    )
+    assert "Quality gate blocked completion" in msg
+    assert "Unmet criterion:" in msg
+    assert "ZERO_TESTS_DISCOVERED" in msg
+    assert "Do NOT:" in msg
+    assert "num_tests" in msg

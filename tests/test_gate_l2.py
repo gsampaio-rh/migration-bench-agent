@@ -110,11 +110,11 @@ def _first_fail_continue_user(agent_dir: Path) -> str:
             if msg.get("_sticky"):
                 continue
             content = str(msg.get("content") or "")
-            if "Failed checks:" in content or "Quality gate failed" in content:
+            if "Failed checks:" in content or "Quality gate blocked" in content:
                 return content
     # Fallback: scan trace
     for line in (agent_dir / "trace.jsonl").read_text(encoding="utf-8").splitlines():
-        if "Quality gate failed" in line or "Failed checks:" in line:
+        if "Quality gate blocked" in line or "Failed checks:" in line:
             return line
     raise AssertionError("fail-continue user message not found")
 
@@ -161,6 +161,7 @@ def test_pass_blocked_when_mixed_majors(tmp_path: Path) -> None:
         provider=FakeProvider(script="noop_yield"),
         majors_override=[52, 61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] != "passed"
@@ -175,13 +176,14 @@ def test_fail_continue_lists_failed_verifier_ids(tmp_path: Path) -> None:
         provider=FakeProvider(script="noop_yield"),
         majors_override=[52, 61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] != "passed"
     assert result["turns"] > 1
     msg = _first_fail_continue_user(paths.agent_dir)
     assert "class_majors" in msg
-    assert "Quality gate failed" in msg
+    assert "Quality gate blocked" in msg
     assert "Amazon" not in msg
     assert "MigrationBench" not in msg
 
@@ -215,6 +217,7 @@ def test_fail_continue_lists_spring_boot_floor(tmp_path: Path) -> None:
         provider=FakeProvider(script="noop_yield"),
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] != "passed"
@@ -252,6 +255,7 @@ def test_open_error_tasks_block_pass_even_if_verifiers_ok(tmp_path: Path) -> Non
         provider=FakeProvider(script="noop_yield"),
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] != "passed"

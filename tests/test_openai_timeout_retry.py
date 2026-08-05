@@ -122,6 +122,32 @@ def test_timeout_exhausts_with_clear_error(
     assert calls["n"] == 3
 
 
+def test_remote_disconnected_retries_then_success(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from http.client import RemoteDisconnected
+    from urllib.error import URLError
+
+    monkeypatch.setenv("MIGBENCH_AGENT_BASE_URL", "http://example.test/v1")
+    monkeypatch.setenv("MIGBENCH_AGENT_REQUEST_MAX_ATTEMPTS", "3")
+    calls = {"n": 0}
+
+    def fake_urlopen(req: object, timeout: float = 0) -> _FakeHTTPResponse:
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise URLError(RemoteDisconnected("Remote end closed connection"))
+        return _FakeHTTPResponse(_ok_payload())
+
+    monkeypatch.setattr(
+        "migbench_agent.llm.openai.urllib.request.urlopen", fake_urlopen
+    )
+    monkeypatch.setattr("migbench_agent.llm.openai.time.sleep", lambda *_: None)
+    provider = OpenAICompatibleProvider()
+    result = provider.complete([{"role": "user", "content": "hi"}], tools=[])
+    assert result.content == "ok"
+    assert calls["n"] == 3
+
+
 def test_http_5xx_raises_without_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

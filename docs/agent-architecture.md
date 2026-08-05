@@ -63,6 +63,19 @@ Pass when all hold (see `policy.yield_completion`):
 2. Every `tasks[]` item with `severity == "error"` is `done` (reconciled in task_state)
 3. Handover stop flags (`require_all_verifiers`, `require_all_error_tasks_done`)
 
+`mvn_verify` requires **exit_code=0 and num_tests>0**. Surefire discovery
+counts testcases in every module (`**/target/surefire-reports/TEST-*.xml`),
+not only the reactor root. Exit 0 with zero discovered tests is
+`ZERO_TESTS_DISCOVERED`, not a pass. `dependency_floors` blocks yield while
+any GAV is below vendored floors (Amazon dep alignment). Fail-continue copy
+uses Goal / Unmet / Evidence / Next / Do NOT.
+
+Context compact (`aggressive_compact`) keeps a role-safe recent window so a
+sticky `user` message is never followed by an orphan `tool` role. `edit_file`
+on `pom.xml` rejects non-well-formed XML and duplicate project-level Maven
+identity tags before writing. LLM transport retries timeouts and
+`RemoteDisconnected` (→ `provider_timeout` after attempts).
+
 Named tools expose the same checks to the model (`mvn_verify`,
 `check_class_majors`, `check_spring_boot_floor`, `run_goal_verifiers`) without
 making the gate itself a “tool-only” concern — the authoritative predicate lives
@@ -96,6 +109,8 @@ cli → harness → hooks → policy
 ## Invariants
 
 1. No Amazon / MigrationBench / `final_eval` inside the agent loop.
-2. `agent_status=passed` ≠ Amazon success.
-3. Hooks enforce lifecycle; prompts do not soft-replace gates.
+2. Amazon maximal `Success` is the only bench pass; `agent_status=passed` is
+   harness stop telemetry only.
+3. Hooks enforce lifecycle; prompts do not soft-replace gates. Stop rules must
+   align with Amazon sensors (fix discovery/alignment, do not drop necessary gates).
 4. Knobs live in `config` / handover budget; wording in `messages`.

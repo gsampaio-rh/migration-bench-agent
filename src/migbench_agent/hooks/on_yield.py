@@ -18,6 +18,7 @@ from migbench_agent.artifacts.task_state import (
 from migbench_agent.messages import fail_continue_user_message, sticky_user_payload
 from migbench_agent.observability import AgentTrace
 from migbench_agent.policy.yield_completion import evaluate_yield_completion
+from migbench_agent.tools.compile_steer import is_java_compile_signature
 from migbench_agent.tools.goal_checks import ShellRunner
 
 
@@ -29,6 +30,23 @@ class YieldCounters:
     edits_since_quality_gate: bool
     consecutive_tool_only: int
     warned_this_streak: bool
+    # One-shot: first Java-compile QG must fail-continue even at escalate threshold.
+    java_compile_escalate_grace_used: bool = False
+
+
+def _mvn_java_compile_signature(
+    verifier_results: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Return mvn_verify error_signature when it is a Java compile failure."""
+    for item in verifier_results:
+        if not isinstance(item, dict) or item.get("id") != "mvn_verify":
+            continue
+        if item.get("ok"):
+            continue
+        sig = item.get("error_signature")
+        if is_java_compile_signature(sig) and isinstance(sig, dict):
+            return sig
+    return None
 
 
 def _record_gate_signals(
@@ -107,6 +125,7 @@ def run_quality_gate(
     shell_runner: ShellRunner | None = None,
     majors_override: list[int] | None = None,
     mvn_exit_override: int | None = None,
+    num_tests_override: int | None = None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any], dict[str, Any]]:
     """Run quality gate on yield.
 
@@ -122,6 +141,7 @@ def run_quality_gate(
         shell_runner=shell_runner,
         majors_override=majors_override,
         mvn_exit_override=mvn_exit_override,
+        num_tests_override=num_tests_override,
     )
     task_state = completion.task_state
     verifier_results = completion.verifier_results
@@ -153,7 +173,19 @@ def run_quality_gate(
     if counters.edits_since_quality_gate:
         counters.consecutive_failed += 1
         counters.edits_since_quality_gate = False
-    if counters.consecutive_failed >= escalate_after:
+
+    # First Java-compile QG: always fail-continue once (even at escalate threshold).
+    first_java_compile = (
+        not counters.java_compile_escalate_grace_used
+        and _mvn_java_compile_signature(verifier_results) is not None
+    )
+    if first_java_compile:
+        counters.java_compile_escalate_grace_used = True
+        task_state["java_compile_escalate_grace_used"] = True
+        write_task_state(agent_dir, task_state)
+
+    at_escalate = counters.consecutive_failed >= escalate_after
+    if at_escalate and not first_java_compile:
         out = {
             "status": "escalated",
             "reason": (

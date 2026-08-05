@@ -267,3 +267,24 @@ WARNING - Final eval for `https://github.com/owner/badgap` ({WORKSPACE}): Succes
     assert report["success"] is False
     codes = {r["code"] for r in report["diagnostics"]["failure_reasons"]}
     assert "dep_version_gap" not in codes
+
+
+def test_parse_docker_migrated_root_maps_instance_id_from_url(wer, tmp_path: Path) -> None:
+    """Amazon --use_docker logs every Final eval path as /data/migrated_repo."""
+    log = """
+WARNING - Repo (Build success, #tests) = (True, 1): `/tmp/a`.
+WARNING - Final eval for `https://github.com/BjoernKW/oauth2-with-jira` (/data/migrated_repo): Success = True.
+WARNING - Repo (Build success, #tests) = (False, 0): `/tmp/b`.
+WARNING - Final eval for `https://github.com/arteam/simple-json-rpc` (/data/migrated_repo): Success = False.
+"""
+    run_dir = _write_run(
+        tmp_path, instance_id="BjoernKW__oauth2-with-jira", log_text=log
+    )
+    # Second workspace so lookup exercises both ids from one shared Docker path.
+    second = run_dir / "arteam__simple-json-rpc" / "src" / "workspace"
+    second.mkdir(parents=True)
+    (second / "pom.xml").write_text("<project/>\n", encoding="utf-8")
+    parsed = wer._parse_amazon_log(run_dir / "eval" / "run_eval.log")
+    assert parsed["BjoernKW__oauth2-with-jira"]["success"] is True
+    assert parsed["arteam__simple-json-rpc"]["success"] is False
+    assert parsed["BjoernKW__oauth2-with-jira"]["log_workspace_path"] == "/data/migrated_repo"

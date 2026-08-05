@@ -44,6 +44,7 @@ def run_agent(
     shell_runner: ShellRunner | None = None,
     majors_override: list[int] | None = None,
     mvn_exit_override: int | None = None,
+    num_tests_override: int | None = None,
     verbose: bool = True,
     tool_executor_factory: ToolExecutorFactory | None = None,
     trace: AgentTrace | None = None,
@@ -113,6 +114,7 @@ def run_agent(
             shell_runner=shell_runner,
             majors_override=majors_override,
             mvn_exit_override=mvn_exit_override,
+            num_tests_override=num_tests_override,
         )
         return terminal
 
@@ -176,6 +178,7 @@ def run_agent(
                 shell_runner=shell_runner,
                 majors_override=majors_override,
                 mvn_exit_override=mvn_exit_override,
+                num_tests_override=num_tests_override,
                 turn=turns,
             )
             for tc in result.tool_calls:

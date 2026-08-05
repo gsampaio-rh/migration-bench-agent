@@ -107,6 +107,20 @@ def _instance_id_from_workspace_path(path: str) -> str | None:
     return parts[-2]
 
 
+def _instance_id_from_github_url(url: str) -> str | None:
+    """Map ``https://github.com/owner/repo`` → ``owner__repo`` (Docker logs use /data/migrated_repo)."""
+    text = (url or "").strip().rstrip("/")
+    marker = "github.com/"
+    idx = text.lower().find(marker)
+    if idx < 0:
+        return None
+    rest = text[idx + len(marker) :]
+    parts = [p for p in rest.split("/") if p]
+    if len(parts) < 2:
+        return None
+    return f"{parts[0]}__{parts[1]}"
+
+
 def _parse_dep_gap_line(line: str) -> list[dict] | None:
     """Parse the WARNING list-of-dicts line after a dep-gap header."""
     # Strip log prefix up to first '[' of the Python list.
@@ -182,9 +196,13 @@ def _parse_amazon_log(log_path: Path) -> dict[str, dict]:
         final_match = FINAL_EVAL_RE.search(line)
         if final_match:
             path = final_match.group("path")
-            instance_id = _instance_id_from_workspace_path(path)
+            github_url = final_match.group("url")
+            # Docker mounts every repo at /data/migrated_repo — derive id from URL.
+            instance_id = _instance_id_from_workspace_path(path) or _instance_id_from_github_url(
+                github_url
+            )
             record = {
-                "github_url": final_match.group("url"),
+                "github_url": github_url,
                 "success": final_match.group("ok") == "True",
                 "amazon_build_success": pending_build[0] if pending_build else None,
                 "amazon_num_tests": pending_build[1] if pending_build else None,
@@ -194,9 +212,12 @@ def _parse_amazon_log(log_path: Path) -> dict[str, dict]:
                 "dep_gaps": list(pending_dep_gaps),
                 "resolve_errors": list(pending_resolve_errors),
             }
-            by_key[path] = record
+            # Prefer instance_id keys; shared Docker mount path must not overwrite peers.
             if instance_id:
                 by_key[instance_id] = record
+            elif path not in by_key:
+                by_key[path] = record
+            by_key[github_url] = record
             pending_build = None
             pending_dep_gaps = []
             pending_resolve_errors = []

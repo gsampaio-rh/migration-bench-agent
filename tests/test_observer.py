@@ -383,6 +383,53 @@ def test_default_checks_includes_dep_and_reactor(
     assert "reactor_sibling_resolve" in report["checks_run"]
 
 
+def test_observe_applies_floors_before_gap_check(
+    fixtures_dir: Path, runs_root: Path
+) -> None:
+    from migbench_pipeline.run_layout import write_repo_json
+    from migbench_pipeline.util.dependency_floors import load_floors
+
+    run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-floors-apply")
+    workspace = run_dir / "known-alpha" / "src" / "workspace"
+    floor = load_floors()["org.slf4j:slf4j-api"]
+    (workspace / "pom.xml").write_text(
+        """
+        <project>
+          <modelVersion>4.0.0</modelVersion>
+          <groupId>ex</groupId><artifactId>app</artifactId><version>1</version>
+          <dependencies>
+            <dependency>
+              <groupId>org.slf4j</groupId>
+              <artifactId>slf4j-api</artifactId>
+              <version>1.7.36</version>
+            </dependency>
+          </dependencies>
+        </project>
+        """.strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    write_repo_json(
+        run_dir,
+        "known-alpha",
+        "rewrite.json",
+        {"instance_id": "known-alpha", "status": "changed", "dependency_bumps": []},
+    )
+    report = observe_run(run_dir, checks=[])
+    assert report["workspaces"][0]["status"] == "ok"
+    pom_text = (workspace / "pom.xml").read_text(encoding="utf-8")
+    assert floor in pom_text
+    assert "1.7.36" not in pom_text
+    rewrite = json.loads(
+        (
+            run_dir / "known-alpha" / "stages" / "rewrite" / "result.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert any(
+        b.get("gav") == "org.slf4j:slf4j-api" for b in rewrite.get("dependency_bumps") or []
+    )
+
+
 def test_java17_bytecode_mixed_majors_still_errors(
     fixtures_dir: Path, runs_root: Path
 ) -> None:

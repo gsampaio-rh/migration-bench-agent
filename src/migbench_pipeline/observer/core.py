@@ -12,10 +12,15 @@ from migbench_pipeline.observer.runner import CheckRunner
 from migbench_pipeline.run_layout import (
     INGEST_NAME,
     OBSERVE_NAME,
+    REWRITE_NAME,
     read_repo_json,
     select_instance_ids,
     write_repo_json,
     write_summary,
+)
+from migbench_pipeline.util.dependency_floors import (
+    FloorsApplyResult,
+    apply_dependency_floors,
 )
 
 FINDING_KEYS = {"check_id", "severity", "message", "evidence_path"}
@@ -90,6 +95,10 @@ def _process_instance(
             f"workspace path does not exist: {workspace_path}",
         )
 
+    # Re-apply floors so observe/residual/handover see current cross-POM bumps.
+    floors_result = apply_dependency_floors(workspace_path)
+    _merge_floors_into_rewrite(run_dir, instance_id, floors_result)
+
     findings: list[dict[str, Any]] = []
     try:
         for check in checks:
@@ -113,6 +122,39 @@ def _process_instance(
     if set(result) != WORKSPACE_KEYS:
         raise ObserveError("internal error: unexpected workspace keys")
     return result
+
+
+def _merge_floors_into_rewrite(
+    run_dir: Path, instance_id: str, floors_result: FloorsApplyResult
+) -> None:
+    """Persist observe-time floor bumps onto rewrite.json telemetry."""
+    bumps = getattr(floors_result, "bumps", None) or []
+    bump_error = getattr(floors_result, "error", None)
+    if not bumps and not bump_error:
+        return
+    rewrite = read_repo_json(run_dir, instance_id, REWRITE_NAME)
+    if rewrite is None:
+        return
+    existing = list(rewrite.get("dependency_bumps") or [])
+    seen: set[str] = set()
+    merged: list[dict[str, Any]] = []
+    for bump in existing + list(bumps):
+        if not isinstance(bump, dict):
+            continue
+        slim = {
+            k: bump[k]
+            for k in ("gav", "from_version", "to_version")
+            if k in bump
+        }
+        gav = slim.get("gav")
+        if not isinstance(gav, str) or not gav or gav in seen:
+            continue
+        seen.add(gav)
+        merged.append(slim)
+    rewrite["dependency_bumps"] = merged
+    if bump_error:
+        rewrite["dependency_bump_error"] = bump_error
+    write_repo_json(run_dir, instance_id, REWRITE_NAME, rewrite)
 
 
 def _failed(instance_id: str, workspace_path: str, error: str) -> dict[str, Any]:

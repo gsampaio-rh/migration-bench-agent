@@ -7,6 +7,7 @@ import os
 import time
 import urllib.error
 import urllib.request
+from http.client import RemoteDisconnected
 from typing import Any
 
 from migbench_agent.llm.port import ProviderResult, ToolCall
@@ -16,13 +17,26 @@ _DEFAULT_REQUEST_TIMEOUT_SEC = 300.0
 _DEFAULT_MAX_ATTEMPTS = 3
 
 
-def _is_transport_timeout(exc: BaseException) -> bool:
+def _is_retriable_transport_error(exc: BaseException) -> bool:
+    """Timeouts and dropped connections (e.g. RemoteDisconnected) are retriable."""
     if isinstance(exc, TimeoutError):
+        return True
+    if isinstance(exc, (RemoteDisconnected, ConnectionResetError, BrokenPipeError)):
         return True
     if isinstance(exc, urllib.error.URLError):
         reason = getattr(exc, "reason", None)
-        return isinstance(reason, TimeoutError)
+        if isinstance(
+            reason, (TimeoutError, RemoteDisconnected, ConnectionResetError, BrokenPipeError)
+        ):
+            return True
+        # Some stacks wrap disconnect text without a typed reason.
+        if reason is not None and "RemoteDisconnected" in type(reason).__name__:
+            return True
     return False
+
+
+# Back-compat alias for tests/imports.
+_is_transport_timeout = _is_retriable_transport_error
 
 
 class OpenAICompatibleProvider:
@@ -108,7 +122,7 @@ class OpenAICompatibleProvider:
                 detail = exc.read().decode("utf-8", errors="replace")
                 raise RuntimeError(f"LLM HTTP {exc.code}: {detail}") from exc
             except Exception as exc:
-                if not _is_transport_timeout(exc):
+                if not _is_retriable_transport_error(exc):
                     raise
                 last_timeout = exc
                 if attempt >= self.max_attempts:
@@ -116,7 +130,7 @@ class OpenAICompatibleProvider:
                 # Tiny backoff; keep tests fast (sub-second total).
                 time.sleep(min(0.05 * attempt, 0.2))
         raise TimeoutError(
-            f"LLM request timed out after {self.max_attempts} attempts "
+            f"LLM request transport failed after {self.max_attempts} attempts "
             f"(timeout={self.request_timeout}s): {last_timeout!r}"
         )
 

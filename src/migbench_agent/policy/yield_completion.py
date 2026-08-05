@@ -55,6 +55,10 @@ def reconcile_tasks(
             "baseline_tests",
         } and by_id.get("mvn_verify", {}).get("ok"):
             task["status"] = "done"
+        elif check == "dep_version_gap" and by_id.get(
+            "dependency_floors", {}
+        ).get("ok"):
+            task["status"] = "done"
     return task_state
 
 
@@ -83,6 +87,7 @@ def evaluate_yield_completion(
     shell_runner: ShellRunner | None = None,
     majors_override: list[int] | None = None,
     mvn_exit_override: int | None = None,
+    num_tests_override: int | None = None,
 ) -> YieldCompletionResult:
     """Apply yield-completion policy: run suite, reconcile, predicate."""
     verifier_results = run_goal_verifiers(
@@ -91,6 +96,7 @@ def evaluate_yield_completion(
         shell_runner=shell_runner,
         majors_override=majors_override,
         mvn_exit_override=mvn_exit_override,
+        num_tests_override=num_tests_override,
     )
     task_state = reconcile_tasks(task_state, verifier_results)
     passed = completion_yield_passed(handover, task_state, verifier_results)

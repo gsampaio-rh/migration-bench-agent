@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>compare-all-runs · Migration Bench</title>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <style>
+    :root {
+      --bg: #0c1015; --panel: #161d26; --text: #e8eef4; --muted: #8b9aab;
+      --line: #2a3542; --ok: #3ecf8e; --bad: #f07178; --warn: #e6b450;
+      --blue: #5b9fd4; --ink: #c3ced9;
+      /* Amazon Success ≠ agent passed: green vs violet */
+      --amazon: #3ecf8e; --agent-pass: #b48cf2; --esc: #e6b450;
+      --unk: #9aa7b5; --flip: rgba(230,180,80,.12);
+      --devstral: #e09f3e; --claude: #5b9fd4;
+      --sans: "IBM Plex Sans", "Segoe UI", sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 1.5rem 1.25rem 4rem; font-family: var(--sans);
+      background: radial-gradient(1200px 600px at 10% -10%, #1a2a3a 0%, var(--bg) 55%);
+      color: var(--text); line-height: 1.45;
+    }
+    h1 { font-size: 1.7rem; margin: 0 0 .3rem; font-weight: 650; letter-spacing: -.02em; }
+    h2 { margin: 0 0 .75rem; font-size: 1.1rem; font-weight: 600; }
+    .muted { color: var(--muted); font-size: .9rem; }
+    .mono { font-family: var(--mono); font-size: .8rem; }
+    .tag {
+      font-size: .68rem; color: var(--warn); border: 1px solid var(--warn);
+      border-radius: 999px; padding: .05rem .4rem; margin-left: .35rem;
+      text-transform: uppercase; letter-spacing: .04em;
+    }
+    .fam-badge {
+      display: inline-block; font-size: .68rem; font-weight: 650;
+      border-radius: 999px; padding: .08rem .45rem; margin-left: .35rem;
+      letter-spacing: .02em; border: 1px solid transparent;
+      vertical-align: middle;
+    }
+    .fam-devstral {
+      color: #1a1206; background: var(--devstral); border-color: #c98420;
+    }
+    .fam-claude {
+      color: #061018; background: var(--claude); border-color: #3f7fad;
+    }
+    .fam-other {
+      color: var(--ink); background: rgba(255,255,255,.08); border-color: var(--line);
+    }
+    .pair-bar {
+      display: flex; flex-wrap: wrap; align-items: flex-end; gap: .65rem .9rem;
+      margin: 0 0 1rem; padding: .85rem .95rem;
+      background: rgba(0,0,0,.22); border: 1px solid var(--line); border-radius: 10px;
+    }
+    .pair-bar .field { display: flex; flex-direction: column; gap: .25rem; min-width: 220px; }
+    .pair-bar label { font-size: .72rem; color: var(--muted); text-transform: uppercase;
+      letter-spacing: .04em; }
+    .pair-bar select, .pair-bar button {
+      background: rgba(0,0,0,.35); color: var(--text); border: 1px solid var(--line);
+      border-radius: 8px; padding: .4rem .6rem; font: inherit;
+    }
+    .pair-bar button {
+      cursor: pointer; background: rgba(91,159,212,.18); border-color: var(--claude);
+    }
+    .pair-bar button.secondary { background: rgba(255,255,255,.04); border-color: var(--line); }
+    .pair-bar button:disabled { opacity: .45; cursor: not-allowed; }
+    #pair-status { font-size: .85rem; color: var(--muted); flex: 1 1 180px; }
+    #pair-status.active { color: var(--text); }
+    #pair-flips { margin-top: .75rem; }
+    #pair-flips:empty { display: none; }
+    tr.hidden-run, th.hidden-run, td.hidden-run { display: none; }
+    .eff-matrix { width: 100%; border-collapse: collapse; font-size: .84rem; }
+    .eff-matrix th, .eff-matrix td {
+      border: 1px solid var(--line); padding: .45rem .55rem; text-align: center;
+    }
+    .eff-matrix th {
+      color: var(--muted); font-weight: 600; font-size: .7rem;
+      text-transform: uppercase; letter-spacing: .03em; background: rgba(0,0,0,.2);
+    }
+    .eff-matrix td.run {
+      text-align: left; font-weight: 600; white-space: nowrap;
+    }
+    .eff-matrix td.cell {
+      font-family: var(--mono); font-variant-numeric: tabular-nums; font-weight: 650;
+      color: #0c1015;
+    }
+    .eff-matrix td.cell.na { color: var(--muted); background: #2a3542; font-weight: 500; }
+    nav.toc {
+      display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0 0;
+    }
+    nav.toc a {
+      color: var(--ink); text-decoration: none; font-size: .82rem;
+      border: 1px solid var(--line); border-radius: 999px; padding: .25rem .7rem;
+      background: rgba(255,255,255,.03);
+    }
+    nav.toc a:hover { border-color: var(--blue); color: var(--text); }
+    section {
+      background: var(--panel); border: 1px solid var(--line);
+      border-radius: 12px; padding: 1.15rem 1.25rem; margin-top: 1.1rem;
+    }
+    .grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem;
+    }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .chart-card {
+      background: rgba(0,0,0,.18); border: 1px solid var(--line);
+      border-radius: 10px; padding: .85rem .9rem;
+    }
+    .chart-card h3 {
+      margin: 0 0 .2rem; font-size: .92rem; font-weight: 600;
+    }
+    .chart { width: 100%; min-height: 220px; }
+    .chart-tall { min-height: 360px; }
+    .chart-legend {
+      display: flex; flex-wrap: wrap; gap: .55rem .9rem;
+      margin-top: .55rem; font-size: .78rem; color: var(--muted);
+    }
+    .chart-legend .swatch {
+      display: inline-block; width: .72rem; height: .72rem;
+      border-radius: 2px; margin-right: .35rem; vertical-align: -1px;
+    }
+    .chart-legend .item { white-space: nowrap; }
+    .color-key {
+      display: flex; flex-wrap: wrap; gap: .55rem 1.1rem;
+      margin: 0 0 1rem; padding: .7rem .85rem;
+      background: rgba(0,0,0,.18); border: 1px solid var(--line);
+      border-radius: 10px; font-size: .82rem;
+    }
+    .color-key .swatch {
+      display: inline-block; width: .75rem; height: .75rem;
+      border-radius: 2px; margin-right: .4rem; vertical-align: -1px;
+    }
+    .axis-label { fill: var(--muted); font-size: 11px; }
+    .chart-controls {
+      display: flex; flex-wrap: wrap; align-items: center; gap: .55rem .85rem;
+      margin: .35rem 0 .55rem; font-size: .82rem; color: var(--muted);
+    }
+    .chart-controls label { display: inline-flex; align-items: center; gap: .4rem; }
+    .chart-controls select {
+      background: rgba(0,0,0,.35); color: var(--text); border: 1px solid var(--line);
+      border-radius: 8px; padding: .28rem .55rem; font: inherit;
+    }
+    .point-label { fill: var(--ink); font-size: 10px; pointer-events: none; }
+    table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+    th, td {
+      border-bottom: 1px solid var(--line); padding: .38rem .45rem;
+      text-align: left; vertical-align: middle;
+    }
+    th {
+      color: var(--muted); font-weight: 600; font-size: .72rem;
+      text-transform: uppercase; letter-spacing: .03em;
+    }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .run-head { text-align: center; }
+    .run-head .sub {
+      color: var(--amazon); font-size: .82rem; text-transform: none;
+      letter-spacing: 0; font-family: var(--mono);
+    }
+    th.tiny { text-align: center; width: 2.1rem; }
+    td.am, td.ag {
+      text-align: center; font-family: var(--mono); font-weight: 650; width: 2.1rem;
+    }
+    .am-true { color: var(--amazon); } .am-false { color: var(--bad); }
+    .am-na, .ag-na { color: var(--muted); }
+    .ag-pass { color: var(--agent-pass); } .ag-esc { color: var(--esc); }
+    .ag-unk, .ag-other { color: var(--unk); }
+    tr.flip { background: var(--flip); }
+    td.repo { font-family: var(--mono); font-size: .82rem; white-space: nowrap; }
+    .wrap { overflow-x: auto; }
+    .legend { margin: .75rem 0 0; color: var(--muted); font-size: .84rem; }
+    .kpi-strip {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: .65rem; margin-top: .85rem;
+    }
+    .kpi {
+      background: rgba(0,0,0,.22); border: 1px solid var(--line);
+      border-radius: 10px; padding: .65rem .75rem;
+    }
+    .kpi .k { color: var(--muted); font-size: .72rem; text-transform: uppercase;
+      letter-spacing: .04em; }
+    .kpi .v { font-size: 1.15rem; font-weight: 650; margin-top: .15rem;
+      font-variant-numeric: tabular-nums; }
+    code { font-family: var(--mono); font-size: .84em; }
+    .axis text, .legend-svg text { fill: var(--muted); font-size: 11px; }
+    .axis path, .axis line { stroke: var(--line); }
+  </style>
+</head>
+<body>
+  <h1>All-runs experiment board</h1>
+  <p class="muted">Generated 2026-08-05T16:54:14Z · 6 complete run(s) ·
+  Amazon = scoreboard gold · agent = harness telemetry ·
+  model family badges mark <span class="fam-badge fam-devstral">Devstral</span> vs
+  <span class="fam-badge fam-claude">Claude</span> ·
+  <code>python3 scripts/compare_all_runs.py</code></p>
+  <nav class="toc">
+    <a href="#pair">Pair compare</a>
+    <a href="#kpis">KPIs</a>
+    <a href="#charts">Charts</a>
+    <a href="#scoreboard">Scoreboard</a>
+    <a href="#matrix">Instance matrix</a>
+  </nav>
+
+  <section id="pair">
+    <h2>Compare two runs</h2>
+    <p class="muted">Pick any two complete runs — charts, scoreboard, and matrix focus on that pair.
+    Labels always show the model family (Devstral / Claude).</p>
+    <div class="pair-bar">
+      <div class="field">
+        <label for="pair-a">Run A</label>
+        <select id="pair-a" aria-label="Select run A"><option value="20260804T160044Z-v1.0.0-devstral-pipeline15">v1.0.0 · Devstral (6/15)</option><option value="20260804T184908Z-v1.1.0-claude-vertex15">v1.1.0 · Claude (7/15)</option><option value="20260804T210134Z-v1.1.1-devstral-catchup15">v1.1.1 · Devstral (6/15)</option><option value="20260804T224654Z-v1.1.2-devstral-floors15">v1.1.2 · Devstral (10/15)</option><option value="20260805T121600Z-v1.1.4-devstral-floors15-gate">v1.1.4 · Devstral (8/15)</option><option value="20260805T153200Z-v1.1.6-devstral-floors15-gate">v1.1.6 · Devstral (9/15)</option></select>
+      </div>
+      <div class="field">
+        <label for="pair-b">Run B</label>
+        <select id="pair-b" aria-label="Select run B"><option value="20260804T160044Z-v1.0.0-devstral-pipeline15">v1.0.0 · Devstral (6/15)</option><option value="20260804T184908Z-v1.1.0-claude-vertex15">v1.1.0 · Claude (7/15)</option><option value="20260804T210134Z-v1.1.1-devstral-catchup15">v1.1.1 · Devstral (6/15)</option><option value="20260804T224654Z-v1.1.2-devstral-floors15">v1.1.2 · Devstral (10/15)</option><option value="20260805T121600Z-v1.1.4-devstral-floors15-gate">v1.1.4 · Devstral (8/15)</option><option value="20260805T153200Z-v1.1.6-devstral-floors15-gate">v1.1.6 · Devstral (9/15)</option></select>
+      </div>
+      <button type="button" id="pair-apply">Compare pair</button>
+      <button type="button" id="pair-clear" class="secondary">Show all runs</button>
+      <div id="pair-status">Showing all runs.</div>
+    </div>
+    <div id="pair-flips"></div>
+  </section>
+
+  <section id="kpis">
+    <h2>Latest vs best Amazon (among visible runs)</h2>
+    <div class="kpi-strip" id="kpi-strip"></div>
+  </section>
+
+  <section id="charts">
+    <h2>Charts</h2>
+    <div class="color-key" id="global-color-key" aria-label="Color key">
+      <span><span class="swatch" style="background:var(--devstral)"></span>Devstral run</span>
+      <span><span class="swatch" style="background:var(--claude)"></span>Claude run</span>
+      <span><span class="swatch" style="background:var(--amazon)"></span>Amazon Success (True)</span>
+      <span><span class="swatch" style="background:var(--bad)"></span>Amazon Fail (False)</span>
+      <span><span class="swatch" style="background:var(--agent-pass)"></span>Agent passed</span>
+      <span><span class="swatch" style="background:var(--esc)"></span>Agent escalated / failed</span>
+      <span><span class="swatch" style="background:var(--blue)"></span>Prompt tokens / turns / tools</span>
+      <span><span class="swatch" style="background:var(--ink)"></span>Completion tokens / tokens-per-success</span>
+      <span><span class="swatch" style="background:var(--warn)"></span>Wall time</span>
+      <span><span class="swatch" style="background:#2a3542;border:1px solid var(--line)"></span>Missing / N/A</span>
+    </div>
+    <div class="grid">
+      <div class="chart-card">
+        <h3>Amazon pass@1</h3>
+        <p class="muted">Official maximal Success rate by version.</p>
+        <div id="chart-pass" class="chart"></div>
+      </div>
+      <div class="chart-card">
+        <h3>Agent outcomes</h3>
+        <p class="muted">Passed / failed(escalated) / other — harness labels.</p>
+        <div id="chart-agent" class="chart"></div>
+      </div>
+      <div class="chart-card">
+        <h3>Token spend</h3>
+        <p class="muted">Prompt vs completion tokens (needs metrics.json).</p>
+        <div id="chart-tokens" class="chart"></div>
+      </div>
+      <div class="chart-card">
+        <h3>Wall time</h3>
+        <p class="muted">Total agent wall seconds per condition.</p>
+        <div id="chart-wall" class="chart"></div>
+      </div>
+      <div class="chart-card">
+        <h3>Mean turns</h3>
+        <p class="muted">Average turns per instance.</p>
+        <div id="chart-turns" class="chart"></div>
+      </div>
+      <div class="chart-card">
+        <h3>Tokens per Amazon success</h3>
+        <p class="muted">Line over versions (↓ better). Needs metrics.json.</p>
+        <div id="chart-tps" class="chart"></div>
+      </div>
+      <div class="chart-card">
+        <h3>Calibration F1</h3>
+        <p class="muted">Agent passed vs Amazon Success (prediction quality).</p>
+        <div id="chart-f1" class="chart"></div>
+      </div>
+      <div class="chart-card">
+        <h3>Tool calls</h3>
+        <p class="muted">Total tool invocations per condition.</p>
+        <div id="chart-tools" class="chart"></div>
+      </div>
+    </div>
+    <div class="chart-card" style="margin-top:1rem">
+      <h3>Efficiency matrix</h3>
+      <p class="muted">Per-run heatmap · green = better on that metric · tokens/win is inverted (↓ better).
+      Needs metrics.json for token/wall cells.</p>
+      <div id="chart-eff" class="chart chart-tall"></div>
+    </div>
+    <div class="chart-card" style="margin-top:1rem">
+      <h3>Amazon streak board</h3>
+      <p class="muted">Per-repo Amazon Success across versions.</p>
+      <div id="chart-streak" class="chart chart-tall"></div>
+    </div>
+    <div class="chart-card" style="margin-top:1rem">
+      <h3>Effort scatter (tokens × wall time)</h3>
+      <p class="muted">One point per repo; color = Amazon success. Filter by version to reduce clutter.</p>
+      <div class="chart-controls">
+        <label>Version
+          <select id="scatter-version" aria-label="Filter scatter by version"></select>
+        </label>
+        <label><input type="checkbox" id="scatter-labels" checked/> Show repo names</label>
+      </div>
+      <div id="chart-scatter" class="chart chart-tall"></div>
+    </div>
+  </section>
+
+  <section id="scoreboard">
+    <h2>Scoreboard</h2>
+    <div class="wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Version · family</th><th>Model</th><th>Run id</th>
+            <th>Amazon</th><th>pass@1</th><th>Eff (wins/MTok)</th>
+            <th>Total tok</th><th>Prompt</th><th>Completion</th>
+            <th>Wall</th><th>Mean turns</th><th>Tools</th><th>Cal F1</th>
+            <th>Ag P</th><th>Ag fail</th><th>Ag other</th>
+          </tr>
+        </thead>
+        <tbody><tr data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" data-family="Devstral"><td><strong>v1.0.0 · Devstral</strong><span class="fam-badge fam-devstral">Devstral</span></td><td class="mono" title="RedHatAI/Devstral-Small-2-24B-Instruct-2512">Devstral-Small-2-24B-Instruct-2512</td><td class="mono">20260804T160044Z-v1.0.0-devstral-pipeline15</td><td class="num">6/15</td><td class="num">40.0%</td><td class="num" title="Amazon wins per million tokens (↑ better)">0.75</td><td class="num">7,994,292</td><td class="num">7,937,525</td><td class="num">56,767</td><td class="num">4,110s</td><td class="num">39.1</td><td class="num">574</td><td class="num">0.632</td><td class="num">13</td><td class="num">2</td><td class="num">0</td></tr><tr data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" data-family="Claude"><td><strong>v1.1.0 · Claude</strong><span class="fam-badge fam-claude">Claude</span></td><td class="mono" title="claude-sonnet-4-5@20250929">claude-sonnet-4-5</td><td class="mono">20260804T184908Z-v1.1.0-claude-vertex15</td><td class="num">7/15</td><td class="num">46.7%</td><td class="num" title="Amazon wins per million tokens (↑ better)">1.12</td><td class="num">6,239,671</td><td class="num">6,160,492</td><td class="num">79,179</td><td class="num">3,358s</td><td class="num">30.3</td><td class="num">466</td><td class="num">0.667</td><td class="num">14</td><td class="num">1</td><td class="num">0</td></tr><tr data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" data-family="Devstral"><td><strong>v1.1.1 · Devstral</strong><span class="fam-badge fam-devstral">Devstral</span> <span class="tag">no metrics</span></td><td class="mono" title="RedHatAI/Devstral-Small-2-24B-Instruct-2512">Devstral-Small-2-24B-Instruct-2512</td><td class="mono">20260804T210134Z-v1.1.1-devstral-catchup15</td><td class="num">6/15</td><td class="num">40.0%</td><td class="num" title="Amazon wins per million tokens (↑ better)">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—s</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">10</td><td class="num">4</td><td class="num">1</td></tr><tr data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" data-family="Devstral"><td><strong>v1.1.2 · Devstral</strong><span class="fam-badge fam-devstral">Devstral</span></td><td class="mono" title="RedHatAI/Devstral-Small-2-24B-Instruct-2512">Devstral-Small-2-24B-Instruct-2512</td><td class="mono">20260804T224654Z-v1.1.2-devstral-floors15</td><td class="num">10/15</td><td class="num">66.7%</td><td class="num" title="Amazon wins per million tokens (↑ better)">2.43</td><td class="num">4,113,308</td><td class="num">4,084,096</td><td class="num">29,212</td><td class="num">1,507s</td><td class="num">20.6</td><td class="num">308</td><td class="num">1.000</td><td class="num">10</td><td class="num">4</td><td class="num">1</td></tr><tr data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" data-family="Devstral"><td><strong>v1.1.4 · Devstral</strong><span class="fam-badge fam-devstral">Devstral</span></td><td class="mono" title="RedHatAI/Devstral-Small-2-24B-Instruct-2512">Devstral-Small-2-24B-Instruct-2512</td><td class="mono">20260805T121600Z-v1.1.4-devstral-floors15-gate</td><td class="num">8/15</td><td class="num">53.3%</td><td class="num" title="Amazon wins per million tokens (↑ better)">1.52</td><td class="num">5,264,431</td><td class="num">5,222,539</td><td class="num">41,892</td><td class="num">2,011s</td><td class="num">25.1</td><td class="num">373</td><td class="num">0.857</td><td class="num">6</td><td class="num">7</td><td class="num">2</td></tr><tr data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" data-family="Devstral"><td><strong>v1.1.6 · Devstral</strong><span class="fam-badge fam-devstral">Devstral</span></td><td class="mono" title="RedHatAI/Devstral-Small-2-24B-Instruct-2512">Devstral-Small-2-24B-Instruct-2512</td><td class="mono">20260805T153200Z-v1.1.6-devstral-floors15-gate</td><td class="num">9/15</td><td class="num">60.0%</td><td class="num" title="Amazon wins per million tokens (↑ better)">1.65</td><td class="num">5,440,987</td><td class="num">5,404,057</td><td class="num">36,930</td><td class="num">2,203s</td><td class="num">26.0</td><td class="num">386</td><td class="num">1.000</td><td class="num">9</td><td class="num">5</td><td class="num">1</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="matrix">
+    <h2>Per-instance matrix</h2>
+    <div class="wrap">
+      <table>
+        <thead>
+          <tr><th>Instance</th><th colspan="2" class="run-head" data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" title="20260804T160044Z-v1.0.0-devstral-pipeline15 · RedHatAI/Devstral-Small-2-24B-Instruct-2512">v1.0.0 · Devstral<br><span class="fam-badge fam-devstral">Devstral</span> <span class="sub">6/15</span></th><th colspan="2" class="run-head" data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" title="20260804T184908Z-v1.1.0-claude-vertex15 · claude-sonnet-4-5@20250929">v1.1.0 · Claude<br><span class="fam-badge fam-claude">Claude</span> <span class="sub">7/15</span></th><th colspan="2" class="run-head" data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" title="20260804T210134Z-v1.1.1-devstral-catchup15 · RedHatAI/Devstral-Small-2-24B-Instruct-2512">v1.1.1 · Devstral<br><span class="fam-badge fam-devstral">Devstral</span> <span class="sub">6/15</span></th><th colspan="2" class="run-head" data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" title="20260804T224654Z-v1.1.2-devstral-floors15 · RedHatAI/Devstral-Small-2-24B-Instruct-2512">v1.1.2 · Devstral<br><span class="fam-badge fam-devstral">Devstral</span> <span class="sub">10/15</span></th><th colspan="2" class="run-head" data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" title="20260805T121600Z-v1.1.4-devstral-floors15-gate · RedHatAI/Devstral-Small-2-24B-Instruct-2512">v1.1.4 · Devstral<br><span class="fam-badge fam-devstral">Devstral</span> <span class="sub">8/15</span></th><th colspan="2" class="run-head" data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" title="20260805T153200Z-v1.1.6-devstral-floors15-gate · RedHatAI/Devstral-Small-2-24B-Instruct-2512">v1.1.6 · Devstral<br><span class="fam-badge fam-devstral">Devstral</span> <span class="sub">9/15</span></th></tr>
+          <tr><th></th><th class="tiny" data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15">Am</th><th class="tiny" data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15">Ag</th><th class="tiny" data-run-id="20260804T184908Z-v1.1.0-claude-vertex15">Am</th><th class="tiny" data-run-id="20260804T184908Z-v1.1.0-claude-vertex15">Ag</th><th class="tiny" data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15">Am</th><th class="tiny" data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15">Ag</th><th class="tiny" data-run-id="20260804T224654Z-v1.1.2-devstral-floors15">Am</th><th class="tiny" data-run-id="20260804T224654Z-v1.1.2-devstral-floors15">Ag</th><th class="tiny" data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate">Am</th><th class="tiny" data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate">Ag</th><th class="tiny" data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate">Am</th><th class="tiny" data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate">Ag</th></tr>
+        </thead>
+        <tbody><tr><td class="repo" title="BjoernKW__oauth2-with-jira">oauth2-with-jira</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-true">T</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-true">T</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-true">T</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td></tr><tr><td class="repo" title="Citymonstret__Rorledning">Rorledning</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-true">T</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-true">T</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-true">T</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td></tr><tr><td class="repo" title="alanhay__html-exporter">html-exporter</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-true">T</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-true">T</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-true">T</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td></tr><tr class="flip"><td class="repo" title="arteam__simple-json-rpc">simple-json-rpc</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-false">F</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-false">F</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-false">F</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-unk" title="unknown">U</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td></tr><tr><td class="repo" title="camunda-community-hub__camunda-bpm-junit5">camunda-bpm-junit5</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-false">F</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-false">F</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-false">F</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-false">F</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td></tr><tr class="flip"><td class="repo" title="cloudiator__visor">visor</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-false">F</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-false">F</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-false">F</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td></tr><tr class="flip"><td class="repo" title="dgroup__xlsx-matchers">xlsx-matchers</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-false">F</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-false">F</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-false">F</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td></tr><tr><td class="repo" title="dhutchison__sonar-alloweddependencies-plugin">sonar-alloweddependencies-plugin</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-false">F</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-false">F</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-false">F</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-false">F</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td></tr><tr><td class="repo" title="iKubernetes__spring-boot-helloWorld">spring-boot-helloWorld</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-true">T</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-true">T</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-true">T</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td></tr><tr><td class="repo" title="mjeanroy__springmvc-mustache">springmvc-mustache</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-false">F</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-false">F</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-false">F</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-unk" title="unknown">U</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-false">F</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td></tr><tr><td class="repo" title="orctom__laputa">laputa</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-false">F</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-esc" title="budget_exhausted">BE</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-false">F</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-false">F</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-false">F</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-unk" title="unknown">U</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td></tr><tr><td class="repo" title="pdtyreus__conversation-kit">conversation-kit</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-true">T</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-true">T</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-true">T</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-unk" title="unknown">U</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td></tr><tr class="flip"><td class="repo" title="yyenigun__light-calendar">light-calendar</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-false">F</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-true">T</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-false">F</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td></tr><tr><td class="repo" title="zalando__opentracing-toolbox">opentracing-toolbox</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-false">F</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-esc" title="budget_exhausted">BE</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-false">F</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-esc" title="budget_exhausted">BE</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-false">F</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-false">F</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-esc" title="escalated">E</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-false">F</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-unk" title="provider_timeout">TO</td></tr><tr><td class="repo" title="zeroual-omar__config-server">config-server</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="am am-true">T</td><td data-run-id="20260804T160044Z-v1.0.0-devstral-pipeline15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="am am-true">T</td><td data-run-id="20260804T184908Z-v1.1.0-claude-vertex15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="am am-true">T</td><td data-run-id="20260804T210134Z-v1.1.1-devstral-catchup15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="am am-true">T</td><td data-run-id="20260804T224654Z-v1.1.2-devstral-floors15" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T121600Z-v1.1.4-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="am am-true">T</td><td data-run-id="20260805T153200Z-v1.1.6-devstral-floors15-gate" class="ag ag-pass" title="passed">P</td></tr></tbody>
+      </table>
+    </div>
+    <p class="legend">
+      <span style="color:var(--amazon)">■ Amazon T</span> ·
+      <span style="color:var(--bad)">■ Amazon F</span> ·
+      <span style="color:var(--agent-pass)">■ Agent P</span> ·
+      <span style="color:var(--esc)">■ Agent E</span> ·
+      U/TO · Highlighted rows = Amazon flipped across runs.
+    </p>
+  </section>
+
+  <script id="payload" type="application/json">{"conditions": [{"label": "v1.0.0 · Devstral", "run_id": "20260804T160044Z-v1.0.0-devstral-pipeline15", "version": "1.0.0", "family": "Devstral", "family_color": "#e09f3e", "model": "RedHatAI/Devstral-Small-2-24B-Instruct-2512", "model_short": "Devstral-Small-2-24B-Instruct-2512", "provider": "openai_compatible", "has_metrics": true, "amazon_success": 6, "amazon_total": 15, "pass_at_1": 0.4, "agent_passed": 13, "agent_failed": 2, "agent_other": 0, "agent_total": 15, "prompt_tokens": 7937525, "completion_tokens": 56767, "total_tokens": 7994292, "tokens_per_success": 1332382.0, "efficiency_index": 0.7505, "wins_per_hour": 5.2555, "wall_time_s": 4110.0, "mean_wall_time_s": 274.0, "mean_turns": 39.13, "llm_calls": 587, "tool_calls": 574, "calibration_f1": 0.6316, "calibration_accuracy": 0.5333, "repos": [{"instance_id": "BjoernKW__oauth2-with-jira", "short": "oauth2-with-jira", "amazon": true, "agent": "passed", "total_tokens": 359546, "wall_time_s": 193.232094, "turns": 33}, {"instance_id": "Citymonstret__Rorledning", "short": "Rorledning", "amazon": true, "agent": "passed", "total_tokens": 483878, "wall_time_s": 112.506768, "turns": 32}, {"instance_id": "alanhay__html-exporter", "short": "html-exporter", "amazon": true, "agent": "passed", "total_tokens": 271694, "wall_time_s": 114.129252, "turns": 21}, {"instance_id": "arteam__simple-json-rpc", "short": "simple-json-rpc", "amazon": false, "agent": "passed", "total_tokens": 337427, "wall_time_s": 126.962781, "turns": 22}, {"instance_id": "camunda-community-hub__camunda-bpm-junit5", "short": "camunda-bpm-junit5", "amazon": false, "agent": "passed", "total_tokens": 453131, "wall_time_s": 238.756942, "turns": 35}, {"instance_id": "cloudiator__visor", "short": "visor", "amazon": false, "agent": "passed", "total_tokens": 891963, "wall_time_s": 1087.469101, "turns": 58}, {"instance_id": "dgroup__xlsx-matchers", "short": "xlsx-matchers", "amazon": false, "agent": "passed", "total_tokens": 569917, "wall_time_s": 139.28622, "turns": 32}, {"instance_id": "dhutchison__sonar-alloweddependencies-plugin", "short": "sonar-alloweddependencies-plugin", "amazon": false, "agent": "passed", "total_tokens": 353534, "wall_time_s": 126.098068, "turns": 26}, {"instance_id": "iKubernetes__spring-boot-helloWorld", "short": "spring-boot-helloWorld", "amazon": true, "agent": "passed", "total_tokens": 257621, "wall_time_s": 168.542958, "turns": 27}, {"instance_id": "mjeanroy__springmvc-mustache", "short": "springmvc-mustache", "amazon": false, "agent": "passed", "total_tokens": 422961, "wall_time_s": 407.374908, "turns": 40}, {"instance_id": "orctom__laputa", "short": "laputa", "amazon": false, "agent": "budget_exhausted", "total_tokens": 1197585, "wall_time_s": 556.015275, "turns": 80}, {"instance_id": "pdtyreus__conversation-kit", "short": "conversation-kit", "amazon": true, "agent": "passed", "total_tokens": 275865, "wall_time_s": 118.316713, "turns": 24}, {"instance_id": "yyenigun__light-calendar", "short": "light-calendar", "amazon": false, "agent": "passed", "total_tokens": 594124, "wall_time_s": 224.517196, "turns": 51}, {"instance_id": "zalando__opentracing-toolbox", "short": "opentracing-toolbox", "amazon": false, "agent": "budget_exhausted", "total_tokens": 1139904, "wall_time_s": 367.143695, "turns": 80}, {"instance_id": "zeroual-omar__config-server", "short": "config-server", "amazon": true, "agent": "passed", "total_tokens": 385142, "wall_time_s": 129.645241, "turns": 26}]}, {"label": "v1.1.0 · Claude", "run_id": "20260804T184908Z-v1.1.0-claude-vertex15", "version": "1.1.0", "family": "Claude", "family_color": "#5b9fd4", "model": "claude-sonnet-4-5@20250929", "model_short": "claude-sonnet-4-5", "provider": "vertex_claude", "has_metrics": true, "amazon_success": 7, "amazon_total": 15, "pass_at_1": 0.4666666666666667, "agent_passed": 14, "agent_failed": 1, "agent_other": 0, "agent_total": 15, "prompt_tokens": 6160492, "completion_tokens": 79179, "total_tokens": 6239671, "tokens_per_success": 891381.57, "efficiency_index": 1.1219, "wins_per_hour": 7.5034, "wall_time_s": 3358.48, "mean_wall_time_s": 223.9, "mean_turns": 30.33, "llm_calls": 455, "tool_calls": 466, "calibration_f1": 0.6667, "calibration_accuracy": 0.5333, "repos": [{"instance_id": "BjoernKW__oauth2-with-jira", "short": "oauth2-with-jira", "amazon": true, "agent": "passed", "total_tokens": 441465, "wall_time_s": 238.848337, "turns": 35}, {"instance_id": "Citymonstret__Rorledning", "short": "Rorledning", "amazon": true, "agent": "passed", "total_tokens": 108546, "wall_time_s": 88.493747, "turns": 13}, {"instance_id": "alanhay__html-exporter", "short": "html-exporter", "amazon": true, "agent": "passed", "total_tokens": 142028, "wall_time_s": 120.268672, "turns": 19}, {"instance_id": "arteam__simple-json-rpc", "short": "simple-json-rpc", "amazon": false, "agent": "passed", "total_tokens": 137050, "wall_time_s": 109.169201, "turns": 13}, {"instance_id": "camunda-community-hub__camunda-bpm-junit5", "short": "camunda-bpm-junit5", "amazon": false, "agent": "passed", "total_tokens": 189198, "wall_time_s": 164.590867, "turns": 20}, {"instance_id": "cloudiator__visor", "short": "visor", "amazon": false, "agent": "passed", "total_tokens": 490427, "wall_time_s": 291.564937, "turns": 35}, {"instance_id": "dgroup__xlsx-matchers", "short": "xlsx-matchers", "amazon": false, "agent": "passed", "total_tokens": 69312, "wall_time_s": 68.374252, "turns": 9}, {"instance_id": "dhutchison__sonar-alloweddependencies-plugin", "short": "sonar-alloweddependencies-plugin", "amazon": false, "agent": "passed", "total_tokens": 153960, "wall_time_s": 118.934147, "turns": 16}, {"instance_id": "iKubernetes__spring-boot-helloWorld", "short": "spring-boot-helloWorld", "amazon": true, "agent": "passed", "total_tokens": 185616, "wall_time_s": 222.587835, "turns": 20}, {"instance_id": "mjeanroy__springmvc-mustache", "short": "springmvc-mustache", "amazon": false, "agent": "passed", "total_tokens": 1147028, "wall_time_s": 527.299895, "turns": 71}, {"instance_id": "orctom__laputa", "short": "laputa", "amazon": false, "agent": "passed", "total_tokens": 729119, "wall_time_s": 316.577512, "turns": 39}, {"instance_id": "pdtyreus__conversation-kit", "short": "conversation-kit", "amazon": true, "agent": "passed", "total_tokens": 136422, "wall_time_s": 95.378902, "turns": 12}, {"instance_id": "yyenigun__light-calendar", "short": "light-calendar", "amazon": true, "agent": "passed", "total_tokens": 349994, "wall_time_s": 218.706429, "turns": 37}, {"instance_id": "zalando__opentracing-toolbox", "short": "opentracing-toolbox", "amazon": false, "agent": "budget_exhausted", "total_tokens": 1517740, "wall_time_s": 552.839057, "turns": 80}, {"instance_id": "zeroual-omar__config-server", "short": "config-server", "amazon": true, "agent": "passed", "total_tokens": 441766, "wall_time_s": 224.845745, "turns": 36}]}, {"label": "v1.1.1 · Devstral", "run_id": "20260804T210134Z-v1.1.1-devstral-catchup15", "version": "1.1.1", "family": "Devstral", "family_color": "#e09f3e", "model": "RedHatAI/Devstral-Small-2-24B-Instruct-2512", "model_short": "Devstral-Small-2-24B-Instruct-2512", "provider": "openai_compatible", "has_metrics": false, "amazon_success": 6, "amazon_total": 15, "pass_at_1": 0.4, "agent_passed": 10, "agent_failed": 4, "agent_other": 1, "agent_total": 15, "prompt_tokens": null, "completion_tokens": null, "total_tokens": null, "tokens_per_success": null, "efficiency_index": null, "wins_per_hour": null, "wall_time_s": null, "mean_wall_time_s": null, "mean_turns": null, "llm_calls": null, "tool_calls": null, "calibration_f1": null, "calibration_accuracy": null, "repos": [{"instance_id": "BjoernKW__oauth2-with-jira", "short": "oauth2-with-jira", "amazon": true, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "Citymonstret__Rorledning", "short": "Rorledning", "amazon": true, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "alanhay__html-exporter", "short": "html-exporter", "amazon": true, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "arteam__simple-json-rpc", "short": "simple-json-rpc", "amazon": false, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "camunda-community-hub__camunda-bpm-junit5", "short": "camunda-bpm-junit5", "amazon": false, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "cloudiator__visor", "short": "visor", "amazon": false, "agent": "escalated", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "dgroup__xlsx-matchers", "short": "xlsx-matchers", "amazon": false, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "dhutchison__sonar-alloweddependencies-plugin", "short": "sonar-alloweddependencies-plugin", "amazon": false, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "iKubernetes__spring-boot-helloWorld", "short": "spring-boot-helloWorld", "amazon": true, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "mjeanroy__springmvc-mustache", "short": "springmvc-mustache", "amazon": false, "agent": "unknown", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "orctom__laputa", "short": "laputa", "amazon": false, "agent": "escalated", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "pdtyreus__conversation-kit", "short": "conversation-kit", "amazon": true, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "yyenigun__light-calendar", "short": "light-calendar", "amazon": false, "agent": "escalated", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "zalando__opentracing-toolbox", "short": "opentracing-toolbox", "amazon": false, "agent": "escalated", "total_tokens": null, "wall_time_s": null, "turns": null}, {"instance_id": "zeroual-omar__config-server", "short": "config-server", "amazon": true, "agent": "passed", "total_tokens": null, "wall_time_s": null, "turns": null}]}, {"label": "v1.1.2 · Devstral", "run_id": "20260804T224654Z-v1.1.2-devstral-floors15", "version": "1.1.2", "family": "Devstral", "family_color": "#e09f3e", "model": "RedHatAI/Devstral-Small-2-24B-Instruct-2512", "model_short": "Devstral-Small-2-24B-Instruct-2512", "provider": "openai_compatible", "has_metrics": true, "amazon_success": 10, "amazon_total": 15, "pass_at_1": 0.6666666666666666, "agent_passed": 10, "agent_failed": 4, "agent_other": 1, "agent_total": 15, "prompt_tokens": 4084096, "completion_tokens": 29212, "total_tokens": 4113308, "tokens_per_success": 411330.8, "efficiency_index": 2.4311, "wins_per_hour": 23.8865, "wall_time_s": 1507.13, "mean_wall_time_s": 107.65, "mean_turns": 20.6, "llm_calls": 309, "tool_calls": 308, "calibration_f1": 1.0, "calibration_accuracy": 1.0, "repos": [{"instance_id": "BjoernKW__oauth2-with-jira", "short": "oauth2-with-jira", "amazon": true, "agent": "passed", "total_tokens": 110862, "wall_time_s": 50.088745, "turns": 12}, {"instance_id": "Citymonstret__Rorledning", "short": "Rorledning", "amazon": true, "agent": "passed", "total_tokens": 71738, "wall_time_s": 31.344208, "turns": 12}, {"instance_id": "alanhay__html-exporter", "short": "html-exporter", "amazon": true, "agent": "passed", "total_tokens": 89271, "wall_time_s": 36.109535, "turns": 12}, {"instance_id": "arteam__simple-json-rpc", "short": "simple-json-rpc", "amazon": true, "agent": "passed", "total_tokens": 142467, "wall_time_s": 66.046574, "turns": 12}, {"instance_id": "camunda-community-hub__camunda-bpm-junit5", "short": "camunda-bpm-junit5", "amazon": false, "agent": "escalated", "total_tokens": 627549, "wall_time_s": 196.015199, "turns": 36}, {"instance_id": "cloudiator__visor", "short": "visor", "amazon": true, "agent": "passed", "total_tokens": 411403, "wall_time_s": 206.536774, "turns": 36}, {"instance_id": "dgroup__xlsx-matchers", "short": "xlsx-matchers", "amazon": true, "agent": "passed", "total_tokens": 129818, "wall_time_s": 45.020154, "turns": 12}, {"instance_id": "dhutchison__sonar-alloweddependencies-plugin", "short": "sonar-alloweddependencies-plugin", "amazon": false, "agent": "escalated", "total_tokens": 515491, "wall_time_s": 187.605302, "turns": 36}, {"instance_id": "iKubernetes__spring-boot-helloWorld", "short": "spring-boot-helloWorld", "amazon": true, "agent": "passed", "total_tokens": 242323, "wall_time_s": 71.276925, "turns": 21}, {"instance_id": "mjeanroy__springmvc-mustache", "short": "springmvc-mustache", "amazon": false, "agent": "escalated", "total_tokens": 944590, "wall_time_s": 190.050311, "turns": 48}, {"instance_id": "orctom__laputa", "short": "laputa", "amazon": false, "agent": "unknown", "total_tokens": 0, "wall_time_s": null, "turns": 0}, {"instance_id": "pdtyreus__conversation-kit", "short": "conversation-kit", "amazon": true, "agent": "passed", "total_tokens": 93278, "wall_time_s": 33.243914, "turns": 12}, {"instance_id": "yyenigun__light-calendar", "short": "light-calendar", "amazon": true, "agent": "passed", "total_tokens": 95117, "wall_time_s": 58.183271, "turns": 12}, {"instance_id": "zalando__opentracing-toolbox", "short": "opentracing-toolbox", "amazon": false, "agent": "escalated", "total_tokens": 546152, "wall_time_s": 270.097393, "turns": 36}, {"instance_id": "zeroual-omar__config-server", "short": "config-server", "amazon": true, "agent": "passed", "total_tokens": 93249, "wall_time_s": 65.515049, "turns": 12}]}, {"label": "v1.1.4 · Devstral", "run_id": "20260805T121600Z-v1.1.4-devstral-floors15-gate", "version": "1.1.4", "family": "Devstral", "family_color": "#e09f3e", "model": "RedHatAI/Devstral-Small-2-24B-Instruct-2512", "model_short": "Devstral-Small-2-24B-Instruct-2512", "provider": "openai_compatible", "has_metrics": true, "amazon_success": 8, "amazon_total": 15, "pass_at_1": 0.5333333333333333, "agent_passed": 6, "agent_failed": 7, "agent_other": 2, "agent_total": 15, "prompt_tokens": 5222539, "completion_tokens": 41892, "total_tokens": 5264431, "tokens_per_success": 658053.88, "efficiency_index": 1.5196, "wins_per_hour": 14.3216, "wall_time_s": 2010.95, "mean_wall_time_s": 154.69, "mean_turns": 25.13, "llm_calls": 377, "tool_calls": 373, "calibration_f1": 0.8571, "calibration_accuracy": 0.8667, "repos": [{"instance_id": "BjoernKW__oauth2-with-jira", "short": "oauth2-with-jira", "amazon": true, "agent": "passed", "total_tokens": 271081, "wall_time_s": 134.482538, "turns": 22}, {"instance_id": "Citymonstret__Rorledning", "short": "Rorledning", "amazon": true, "agent": "passed", "total_tokens": 80019, "wall_time_s": 38.248695, "turns": 10}, {"instance_id": "alanhay__html-exporter", "short": "html-exporter", "amazon": true, "agent": "passed", "total_tokens": 92730, "wall_time_s": 43.640856, "turns": 10}, {"instance_id": "arteam__simple-json-rpc", "short": "simple-json-rpc", "amazon": false, "agent": "unknown", "total_tokens": 0, "wall_time_s": null, "turns": 0}, {"instance_id": "camunda-community-hub__camunda-bpm-junit5", "short": "camunda-bpm-junit5", "amazon": false, "agent": "escalated", "total_tokens": 467157, "wall_time_s": 225.954442, "turns": 36}, {"instance_id": "cloudiator__visor", "short": "visor", "amazon": false, "agent": "escalated", "total_tokens": 722253, "wall_time_s": 300.73875, "turns": 48}, {"instance_id": "dgroup__xlsx-matchers", "short": "xlsx-matchers", "amazon": true, "agent": "passed", "total_tokens": 130855, "wall_time_s": 47.49865, "turns": 12}, {"instance_id": "dhutchison__sonar-alloweddependencies-plugin", "short": "sonar-alloweddependencies-plugin", "amazon": false, "agent": "escalated", "total_tokens": 563121, "wall_time_s": 237.37216, "turns": 36}, {"instance_id": "iKubernetes__spring-boot-helloWorld", "short": "spring-boot-helloWorld", "amazon": true, "agent": "passed", "total_tokens": 263942, "wall_time_s": 90.881793, "turns": 24}, {"instance_id": "mjeanroy__springmvc-mustache", "short": "springmvc-mustache", "amazon": false, "agent": "escalated", "total_tokens": 649689, "wall_time_s": 203.95874, "turns": 36}, {"instance_id": "orctom__laputa", "short": "laputa", "amazon": false, "agent": "escalated", "total_tokens": 488946, "wall_time_s": 168.448508, "turns": 36}, {"instance_id": "pdtyreus__conversation-kit", "short": "conversation-kit", "amazon": true, "agent": "unknown", "total_tokens": 0, "wall_time_s": null, "turns": 0}, {"instance_id": "yyenigun__light-calendar", "short": "light-calendar", "amazon": true, "agent": "escalated", "total_tokens": 483302, "wall_time_s": 139.923897, "turns": 36}, {"instance_id": "zalando__opentracing-toolbox", "short": "opentracing-toolbox", "amazon": false, "agent": "escalated", "total_tokens": 564713, "wall_time_s": 216.470377, "turns": 36}, {"instance_id": "zeroual-omar__config-server", "short": "config-server", "amazon": true, "agent": "passed", "total_tokens": 486623, "wall_time_s": 163.328114, "turns": 35}]}, {"label": "v1.1.6 · Devstral", "run_id": "20260805T153200Z-v1.1.6-devstral-floors15-gate", "version": "1.1.6", "family": "Devstral", "family_color": "#e09f3e", "model": "RedHatAI/Devstral-Small-2-24B-Instruct-2512", "model_short": "Devstral-Small-2-24B-Instruct-2512", "provider": "openai_compatible", "has_metrics": true, "amazon_success": 9, "amazon_total": 15, "pass_at_1": 0.6, "agent_passed": 9, "agent_failed": 5, "agent_other": 1, "agent_total": 15, "prompt_tokens": 5404057, "completion_tokens": 36930, "total_tokens": 5440987, "tokens_per_success": 604554.11, "efficiency_index": 1.6541, "wins_per_hour": 14.7068, "wall_time_s": 2203.06, "mean_wall_time_s": 146.87, "mean_turns": 26.0, "llm_calls": 389, "tool_calls": 386, "calibration_f1": 1.0, "calibration_accuracy": 1.0, "repos": [{"instance_id": "BjoernKW__oauth2-with-jira", "short": "oauth2-with-jira", "amazon": true, "agent": "passed", "total_tokens": 236189, "wall_time_s": 108.703865, "turns": 24}, {"instance_id": "Citymonstret__Rorledning", "short": "Rorledning", "amazon": true, "agent": "passed", "total_tokens": 81427, "wall_time_s": 35.162549, "turns": 10}, {"instance_id": "alanhay__html-exporter", "short": "html-exporter", "amazon": true, "agent": "passed", "total_tokens": 99988, "wall_time_s": 39.792985, "turns": 12}, {"instance_id": "arteam__simple-json-rpc", "short": "simple-json-rpc", "amazon": true, "agent": "passed", "total_tokens": 92925, "wall_time_s": 65.558597, "turns": 10}, {"instance_id": "camunda-community-hub__camunda-bpm-junit5", "short": "camunda-bpm-junit5", "amazon": false, "agent": "escalated", "total_tokens": 669637, "wall_time_s": 274.556989, "turns": 36}, {"instance_id": "cloudiator__visor", "short": "visor", "amazon": false, "agent": "escalated", "total_tokens": 721207, "wall_time_s": 279.142148, "turns": 48}, {"instance_id": "dgroup__xlsx-matchers", "short": "xlsx-matchers", "amazon": true, "agent": "passed", "total_tokens": 132630, "wall_time_s": 47.220328, "turns": 12}, {"instance_id": "dhutchison__sonar-alloweddependencies-plugin", "short": "sonar-alloweddependencies-plugin", "amazon": false, "agent": "escalated", "total_tokens": 491036, "wall_time_s": 225.255171, "turns": 36}, {"instance_id": "iKubernetes__spring-boot-helloWorld", "short": "spring-boot-helloWorld", "amazon": true, "agent": "passed", "total_tokens": 292922, "wall_time_s": 110.342901, "turns": 24}, {"instance_id": "mjeanroy__springmvc-mustache", "short": "springmvc-mustache", "amazon": false, "agent": "escalated", "total_tokens": 549739, "wall_time_s": 160.445779, "turns": 36}, {"instance_id": "orctom__laputa", "short": "laputa", "amazon": false, "agent": "escalated", "total_tokens": 583615, "wall_time_s": 171.921971, "turns": 36}, {"instance_id": "pdtyreus__conversation-kit", "short": "conversation-kit", "amazon": true, "agent": "passed", "total_tokens": 94997, "wall_time_s": 40.442905, "turns": 12}, {"instance_id": "yyenigun__light-calendar", "short": "light-calendar", "amazon": true, "agent": "passed", "total_tokens": 427674, "wall_time_s": 137.104805, "turns": 34}, {"instance_id": "zalando__opentracing-toolbox", "short": "opentracing-toolbox", "amazon": false, "agent": "provider_timeout", "total_tokens": 698038, "wall_time_s": 393.137429, "turns": 36}, {"instance_id": "zeroual-omar__config-server", "short": "config-server", "amazon": true, "agent": "passed", "total_tokens": 268963, "wall_time_s": 114.276092, "turns": 24}]}], "repo_ids": ["BjoernKW__oauth2-with-jira", "Citymonstret__Rorledning", "alanhay__html-exporter", "arteam__simple-json-rpc", "camunda-community-hub__camunda-bpm-junit5", "cloudiator__visor", "dgroup__xlsx-matchers", "dhutchison__sonar-alloweddependencies-plugin", "iKubernetes__spring-boot-helloWorld", "mjeanroy__springmvc-mustache", "orctom__laputa", "pdtyreus__conversation-kit", "yyenigun__light-calendar", "zalando__opentracing-toolbox", "zeroual-omar__config-server"]}</script>
+  <script>
+  const data = JSON.parse(document.getElementById("payload").textContent);
+  const colors = {
+    amazon: "#3ecf8e", agentPass: "#b48cf2", bad: "#f07178",
+    blue: "#5b9fd4", ink: "#c3ced9", warn: "#e6b450", muted: "#8b9aab",
+    devstral: "#e09f3e", claude: "#5b9fd4"
+  };
+  const allConds = data.conditions || [];
+  let activeConds = allConds.slice();
+  let drawScatterFn = null;
+
+  function familyColor(c) {
+    return c.family_color || (c.family === "Claude" ? colors.claude
+      : c.family === "Devstral" ? colors.devstral : colors.muted);
+  }
+  function size(sel, h) {
+    const node = document.querySelector(sel);
+    const w = Math.max(280, node.clientWidth || 320);
+    return { node, w, h };
+  }
+  function clear(sel) {
+    const node = document.querySelector(sel);
+    d3.select(node).selectAll("*").remove();
+    const next = node && node.nextElementSibling;
+    if (next && next.classList && next.classList.contains("chart-legend")) next.remove();
+  }
+  function legend(sel, items) {
+    const node = document.querySelector(sel);
+    if (!node) return;
+    const old = node.nextElementSibling;
+    if (old && old.classList && old.classList.contains("chart-legend")) old.remove();
+    const wrap = document.createElement("div");
+    wrap.className = "chart-legend";
+    wrap.setAttribute("role", "list");
+    items.forEach(it => {
+      const span = document.createElement("span");
+      span.className = "item";
+      span.setAttribute("role", "listitem");
+      const sw = document.createElement("span");
+      sw.className = "swatch";
+      sw.style.background = it.color;
+      if (it.border) sw.style.border = it.border;
+      span.appendChild(sw);
+      span.appendChild(document.createTextNode(it.label));
+      wrap.appendChild(span);
+    });
+    node.insertAdjacentElement("afterend", wrap);
+  }
+
+  function barChart(sel, values, {
+    format = d => d, color = colors.blue, height = 220,
+    yLabel = "", legendItems = null
+  } = {}) {
+    clear(sel);
+    const box = size(sel, height);
+    const margin = { top: 12, right: 12, bottom: 48, left: yLabel ? 56 : 48 };
+    const innerW = box.w - margin.left - margin.right;
+    const innerH = box.h - margin.top - margin.bottom;
+    const svg = d3.select(box.node).append("svg").attr("width", box.w).attr("height", box.h);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const rows = values.filter(d => d.v != null && !Number.isNaN(+d.v));
+    if (!rows.length) {
+      d3.select(box.node).append("p").attr("class", "muted").text("No metrics for these runs.");
+      return;
+    }
+    const x = d3.scaleBand().domain(rows.map(d => d.label)).range([0, innerW]).padding(0.28);
+    const ymax = d3.max(rows, d => +d.v) || 1;
+    const y = d3.scaleLinear().domain([0, ymax * 1.12]).range([innerH, 0]);
+    g.append("g").attr("class", "axis").attr("transform", `translate(0,${innerH})`)
+      .call(d3.axisBottom(x)).selectAll("text")
+      .attr("transform", "rotate(-18)").style("text-anchor", "end");
+    g.append("g").attr("class", "axis").call(d3.axisLeft(y).ticks(4).tickFormat(format));
+    if (yLabel) {
+      g.append("text").attr("class", "axis-label")
+        .attr("transform", `rotate(-90)`)
+        .attr("x", -innerH / 2).attr("y", -margin.left + 14)
+        .attr("text-anchor", "middle").text(yLabel);
+    }
+    g.selectAll("rect").data(rows).join("rect")
+      .attr("x", d => x(d.label)).attr("y", d => y(+d.v))
+      .attr("width", x.bandwidth()).attr("height", d => innerH - y(+d.v))
+      .attr("rx", 4).attr("fill", d => d.color || color);
+    if (legendItems) legend(sel, legendItems);
+    else legend(sel, [{ color, label: yLabel || "Value" }]);
+  }
+
+  function lineChart(sel, values, {
+    format = d => d, color = colors.ink, height = 220,
+    yLabel = "", legendItems = null
+  } = {}) {
+    clear(sel);
+    const box = size(sel, height);
+    const margin = { top: 12, right: 16, bottom: 48, left: yLabel ? 56 : 48 };
+    const innerW = box.w - margin.left - margin.right;
+    const innerH = box.h - margin.top - margin.bottom;
+    const svg = d3.select(box.node).append("svg").attr("width", box.w).attr("height", box.h);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const rows = values.filter(d => d.v != null && !Number.isNaN(+d.v));
+    if (!rows.length) {
+      d3.select(box.node).append("p").attr("class", "muted").text("No metrics for these runs.");
+      return;
+    }
+    const x = d3.scalePoint().domain(rows.map(d => d.label)).range([0, innerW]).padding(0.35);
+    const ymax = d3.max(rows, d => +d.v) || 1;
+    const y = d3.scaleLinear().domain([0, ymax * 1.12]).range([innerH, 0]);
+    g.append("g").attr("class", "axis").attr("transform", `translate(0,${innerH})`)
+      .call(d3.axisBottom(x)).selectAll("text")
+      .attr("transform", "rotate(-18)").style("text-anchor", "end");
+    g.append("g").attr("class", "axis").call(d3.axisLeft(y).ticks(4).tickFormat(format));
+    if (yLabel) {
+      g.append("text").attr("class", "axis-label")
+        .attr("transform", "rotate(-90)")
+        .attr("x", -innerH / 2).attr("y", -margin.left + 14)
+        .attr("text-anchor", "middle").text(yLabel);
+    }
+    const line = d3.line()
+      .x(d => x(d.label))
+      .y(d => y(+d.v))
+      .curve(d3.curveMonotoneX);
+    g.append("path").datum(rows)
+      .attr("fill", "none").attr("stroke", color).attr("stroke-width", 2.2)
+      .attr("d", line);
+    g.selectAll("circle").data(rows).join("circle")
+      .attr("cx", d => x(d.label)).attr("cy", d => y(+d.v)).attr("r", 5)
+      .attr("fill", d => d.color || color)
+      .attr("stroke", "#0c1015").attr("stroke-width", 1.2)
+      .append("title")
+      .text(d => `${d.label}\n${yLabel || "value"}=${format(+d.v)}`);
+    if (legendItems) legend(sel, legendItems);
+    else legend(sel, [{ color, label: yLabel || "Value" }]);
+  }
+
+  function drawEffMatrix(conds) {
+    clear("#chart-eff");
+    const host = document.querySelector("#chart-eff");
+    if (!host) return;
+    if (!conds.length) {
+      host.innerHTML = '<p class="muted">No runs.</p>';
+      return;
+    }
+    const cols = [
+      {
+        key: "amazon", label: "Amazon", higherBetter: true,
+        get: c => (c.amazon_total > 0 ? c.amazon_success / c.amazon_total : null),
+        fmt: (_v, c) => `${c.amazon_success}/${c.amazon_total}`,
+      },
+      {
+        key: "pass", label: "pass@1", higherBetter: true,
+        get: c => c.pass_at_1,
+        fmt: (v) => v == null ? "—" : d3.format(".0%")(v),
+      },
+      {
+        key: "eff", label: "wins/MTok ↑", higherBetter: true,
+        get: c => c.efficiency_index,
+        fmt: (v) => v == null ? "—" : d3.format(".2f")(v),
+      },
+      {
+        key: "wph", label: "wins/hour ↑", higherBetter: true,
+        get: c => c.wins_per_hour,
+        fmt: (v) => v == null ? "—" : d3.format(".1f")(v),
+      },
+      {
+        key: "tps", label: "tokens/win ↓", higherBetter: false,
+        get: c => c.tokens_per_success,
+        fmt: (v) => v == null ? "—" : d3.format("~s")(v),
+      },
+    ];
+    const colorFor = (col, values, v) => {
+      if (v == null || Number.isNaN(+v)) return null;
+      const nums = values.filter(x => x != null && !Number.isNaN(+x)).map(Number);
+      if (nums.length < 2) return colors.amazon;
+      const lo = d3.min(nums), hi = d3.max(nums);
+      if (hi === lo) return colors.amazon;
+      let t = (Number(v) - lo) / (hi - lo);
+      if (!col.higherBetter) t = 1 - t;
+      return d3.interpolateRgb("#5a3a3a", colors.amazon)(t);
+    };
+    const table = document.createElement("table");
+    table.className = "eff-matrix";
+    const thead = document.createElement("thead");
+    const hr = document.createElement("tr");
+    hr.innerHTML = "<th>Run</th>" + cols.map(c => `<th>${c.label}</th>`).join("");
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tbody = document.createElement("tbody");
+    const colValues = Object.fromEntries(cols.map(col => [col.key, conds.map(c => col.get(c))]));
+    conds.forEach(c => {
+      const tr = document.createElement("tr");
+      const runTd = document.createElement("td");
+      runTd.className = "run";
+      const fam = (c.family || "Other");
+      runTd.innerHTML = `${c.label} <span class="fam-badge fam-${fam.toLowerCase()}">${fam}</span>`;
+      tr.appendChild(runTd);
+      cols.forEach(col => {
+        const td = document.createElement("td");
+        const raw = col.get(c);
+        td.className = "cell" + (raw == null ? " na" : "");
+        td.textContent = col.fmt(raw, c);
+        const bg = colorFor(col, colValues[col.key], raw);
+        if (bg) td.style.background = bg;
+        td.title = `${c.label} · ${col.label} = ${td.textContent}`;
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    host.appendChild(table);
+    legend("#chart-eff", [
+      { color: colors.amazon, label: "Best on column (among visible)" },
+      { color: "#5a3a3a", label: "Worst on column" },
+      { color: "#2a3542", label: "No metrics", border: "1px solid #2a3542" },
+    ]);
+  }
+
+  function renderKpis(conds) {
+    const root = d3.select("#kpi-strip");
+    root.selectAll("*").remove();
+    const withAm = conds.filter(c => c.pass_at_1 != null);
+    const latest = withAm[withAm.length - 1];
+    const best = withAm.length
+      ? withAm.reduce((a, b) => (+a.pass_at_1 >= +b.pass_at_1 ? a : b), withAm[0])
+      : null;
+    const withTok = conds.filter(c => c.total_tokens != null);
+    const latestTok = withTok[withTok.length - 1];
+    const famCounts = { Devstral: 0, Claude: 0, Other: 0 };
+    conds.forEach(c => { famCounts[c.family] = (famCounts[c.family] || 0) + 1; });
+    const withEff = conds.filter(c => c.efficiency_index != null);
+    const bestEff = withEff.length
+      ? withEff.reduce((a, b) => (+a.efficiency_index >= +b.efficiency_index ? a : b), withEff[0])
+      : null;
+    const items = [
+      { k: "Visible Amazon (latest)", v: latest ? `${latest.amazon_success}/${latest.amazon_total} · ${latest.family}` : "—" },
+      { k: "Best Amazon (visible)", v: best ? `${best.label} ${best.amazon_success}/${best.amazon_total}` : "—" },
+      { k: "Best efficiency", v: bestEff ? `${bestEff.label} ${(+bestEff.efficiency_index).toFixed(2)} wins/MTok` : "—" },
+      { k: "Latest tokens", v: latestTok ? d3.format(",")(latestTok.total_tokens) : "—" },
+      { k: "Latest wall", v: latestTok && latestTok.wall_time_s != null ? `${Math.round(latestTok.wall_time_s)}s` : "—" },
+      { k: "Visible runs", v: String(conds.length) },
+      { k: "Devstral / Claude", v: `${famCounts.Devstral || 0} / ${famCounts.Claude || 0}` },
+    ];
+    items.forEach(it => {
+      const d = root.append("div").attr("class", "kpi");
+      d.append("div").attr("class", "k").text(it.k);
+      d.append("div").attr("class", "v").text(it.v);
+    });
+  }
+
+  function drawAgentChart(conds) {
+    clear("#chart-agent");
+    const box = size("#chart-agent", 220);
+    const margin = { top: 12, right: 12, bottom: 48, left: 48 };
+    const innerW = box.w - margin.left - margin.right;
+    const innerH = box.h - margin.top - margin.bottom;
+    const rows = conds.map(c => ({
+      label: c.label,
+      passed: +c.agent_passed || 0,
+      failed: +c.agent_failed || 0,
+      other: +c.agent_other || 0,
+    }));
+    const keys = ["passed", "failed", "other"];
+    const stack = d3.stack().keys(keys)(rows);
+    const svg = d3.select(box.node).append("svg").attr("width", box.w).attr("height", box.h);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const x = d3.scaleBand().domain(rows.map(d => d.label)).range([0, innerW]).padding(0.28);
+    const ymax = d3.max(rows, d => d.passed + d.failed + d.other) || 1;
+    const y = d3.scaleLinear().domain([0, ymax * 1.08]).range([innerH, 0]);
+    const col = d3.scaleOrdinal().domain(keys).range([colors.agentPass, colors.warn, colors.muted]);
+    g.append("g").attr("class", "axis").attr("transform", `translate(0,${innerH})`).call(d3.axisBottom(x))
+      .selectAll("text").attr("transform", "rotate(-18)").style("text-anchor", "end");
+    g.append("g").attr("class", "axis").call(d3.axisLeft(y).ticks(4));
+    g.append("text").attr("class", "axis-label")
+      .attr("transform", "rotate(-90)")
+      .attr("x", -innerH / 2).attr("y", -34)
+      .attr("text-anchor", "middle").text("instances");
+    g.selectAll("g.layer").data(stack).join("g").attr("fill", d => col(d.key))
+      .selectAll("rect").data(d => d).join("rect")
+      .attr("x", d => x(d.data.label)).attr("y", d => y(d[1]))
+      .attr("height", d => Math.max(0, y(d[0]) - y(d[1])))
+      .attr("width", x.bandwidth()).attr("rx", 2);
+    legend("#chart-agent", [
+      { color: colors.agentPass, label: "Agent passed" },
+      { color: colors.warn, label: "Agent failed / escalated" },
+      { color: colors.muted, label: "Other (timeout, blocked, …)" },
+    ]);
+  }
+
+  function drawTokensChart(conds) {
+    clear("#chart-tokens");
+    const box = size("#chart-tokens", 220);
+    const margin = { top: 12, right: 12, bottom: 48, left: 56 };
+    const innerW = box.w - margin.left - margin.right;
+    const innerH = box.h - margin.top - margin.bottom;
+    const rows = conds.filter(c => c.prompt_tokens != null || c.completion_tokens != null);
+    if (!rows.length) {
+      d3.select(box.node).append("p").attr("class", "muted").text("No token metrics.");
+      return;
+    }
+    const keys = ["prompt_tokens", "completion_tokens"];
+    const svg = d3.select(box.node).append("svg").attr("width", box.w).attr("height", box.h);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const x0 = d3.scaleBand().domain(rows.map(d => d.label)).range([0, innerW]).padding(0.25);
+    const x1 = d3.scaleBand().domain(keys).range([0, x0.bandwidth()]).padding(0.12);
+    const ymax = d3.max(rows, d => Math.max(+d.prompt_tokens || 0, +d.completion_tokens || 0)) || 1;
+    const y = d3.scaleLinear().domain([0, ymax * 1.1]).range([innerH, 0]);
+    const col = d3.scaleOrdinal().domain(keys).range([colors.blue, colors.ink]);
+    g.append("g").attr("class", "axis").attr("transform", `translate(0,${innerH})`).call(d3.axisBottom(x0))
+      .selectAll("text").attr("transform", "rotate(-18)").style("text-anchor", "end");
+    g.append("g").attr("class", "axis").call(d3.axisLeft(y).ticks(4).tickFormat(d3.format("~s")));
+    g.append("text").attr("class", "axis-label")
+      .attr("transform", "rotate(-90)")
+      .attr("x", -innerH / 2).attr("y", -42)
+      .attr("text-anchor", "middle").text("tokens");
+    const groups = g.selectAll("g.grp").data(rows).join("g")
+      .attr("transform", d => `translate(${x0(d.label)},0)`);
+    groups.selectAll("rect").data(d => keys.map(k => ({ key: k, v: +d[k] || 0 }))).join("rect")
+      .attr("x", d => x1(d.key)).attr("y", d => y(d.v))
+      .attr("width", x1.bandwidth()).attr("height", d => innerH - y(d.v))
+      .attr("rx", 3).attr("fill", d => col(d.key));
+    legend("#chart-tokens", [
+      { color: colors.blue, label: "Prompt tokens" },
+      { color: colors.ink, label: "Completion tokens" },
+    ]);
+  }
+
+  function drawStreak(conds) {
+    clear("#chart-streak");
+    const repoIds = data.repo_ids || [];
+    const box = size("#chart-streak", Math.max(280, 40 + repoIds.length * 18));
+    if (!repoIds.length) {
+      d3.select(box.node).append("p").attr("class", "muted").text("No per-repo rows.");
+      return;
+    }
+    const margin = { top: 40, right: 12, bottom: 12, left: 140 };
+    const innerW = box.w - margin.left - margin.right;
+    const innerH = box.h - margin.top - margin.bottom;
+    const svg = d3.select(box.node).append("svg").attr("width", box.w).attr("height", box.h);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const x = d3.scaleBand().domain(conds.map(c => c.label)).range([0, innerW]).padding(0.18);
+    const y = d3.scaleBand().domain(repoIds.map(id => id.split("__").slice(-1)[0])).range([0, innerH]).padding(0.2);
+    const short = id => id.split("__").slice(-1)[0];
+    g.append("g").attr("class", "axis").call(d3.axisTop(x))
+      .selectAll("text").attr("transform", "rotate(-18)").style("text-anchor", "start");
+    g.append("g").attr("class", "axis").call(d3.axisLeft(y));
+    const cells = [];
+    conds.forEach(c => {
+      const by = Object.fromEntries((c.repos || []).map(r => [r.instance_id, r]));
+      repoIds.forEach(id => {
+        const r = by[id];
+        cells.push({ label: c.label, repo: short(id), amazon: r ? r.amazon : null });
+      });
+    });
+    g.selectAll("rect").data(cells).join("rect")
+      .attr("x", d => x(d.label)).attr("y", d => y(d.repo))
+      .attr("width", x.bandwidth()).attr("height", y.bandwidth()).attr("rx", 3)
+      .attr("fill", d => d.amazon === true ? colors.amazon : d.amazon === false ? colors.bad : "#2a3542")
+      .attr("opacity", d => d.amazon == null ? 0.45 : 0.9);
+    legend("#chart-streak", [
+      { color: colors.amazon, label: "Amazon Success = True" },
+      { color: colors.bad, label: "Amazon Success = False" },
+      { color: "#2a3542", label: "Missing / not in run", border: "1px solid #2a3542" },
+    ]);
+  }
+
+  function setupScatter(conds) {
+    const allPoints = [];
+    conds.forEach(c => {
+      (c.repos || []).forEach(r => {
+        if (r.total_tokens != null && r.wall_time_s != null) {
+          allPoints.push({
+            label: c.label, family: c.family, repo: r.short, tokens: +r.total_tokens,
+            wall: +r.wall_time_s, amazon: r.amazon
+          });
+        }
+      });
+    });
+    const sel = document.getElementById("scatter-version");
+    const labelToggle = document.getElementById("scatter-labels");
+    if (sel) {
+      const prev = sel.value;
+      const opts = ["__all__", ...conds.map(c => c.label)];
+      sel.innerHTML = "";
+      opts.forEach(v => {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = v === "__all__" ? "All visible runs" : v;
+        sel.appendChild(o);
+      });
+      sel.value = opts.includes(prev) ? prev : (conds.length === 1 ? conds[0].label : "__all__");
+      if (conds.length === 2) sel.value = "__all__";
+    }
+
+    function drawScatter() {
+      clear("#chart-scatter");
+      const box = size("#chart-scatter", 380);
+      const version = sel ? sel.value : "__all__";
+      const showLabels = !labelToggle || labelToggle.checked;
+      const points = version === "__all__"
+        ? allPoints
+        : allPoints.filter(p => p.label === version);
+      if (!allPoints.length) {
+        d3.select(box.node).append("p").attr("class", "muted")
+          .text("No per-repo token/time rows (collect metrics.json).");
+        return;
+      }
+      if (!points.length) {
+        d3.select(box.node).append("p").attr("class", "muted")
+          .text("No points for this version filter.");
+        return;
+      }
+      const margin = { top: 16, right: showLabels ? 110 : 20, bottom: 48, left: 56 };
+      const innerW = box.w - margin.left - margin.right;
+      const innerH = box.h - margin.top - margin.bottom;
+      const svg = d3.select(box.node).append("svg").attr("width", box.w).attr("height", box.h);
+      const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+      const x = d3.scaleLinear().domain([0, d3.max(points, d => d.tokens) * 1.05]).range([0, innerW]);
+      const y = d3.scaleLinear().domain([0, d3.max(points, d => d.wall) * 1.05]).range([innerH, 0]);
+      g.append("g").attr("class", "axis").attr("transform", `translate(0,${innerH})`)
+        .call(d3.axisBottom(x).ticks(5).tickFormat(d3.format("~s")));
+      g.append("g").attr("class", "axis").call(d3.axisLeft(y).ticks(5).tickFormat(d => d + "s"));
+      g.append("text").attr("class", "axis-label")
+        .attr("x", innerW / 2).attr("y", innerH + 36)
+        .attr("text-anchor", "middle").text("total tokens (per repo)");
+      g.append("text").attr("class", "axis-label")
+        .attr("transform", "rotate(-90)")
+        .attr("x", -innerH / 2).attr("y", -42)
+        .attr("text-anchor", "middle").text("wall time (s)");
+      const dots = g.selectAll("g.pt").data(points).join("g").attr("class", "pt")
+        .attr("transform", d => `translate(${x(d.tokens)},${y(d.wall)})`);
+      dots.append("circle").attr("r", 4.5)
+        .attr("fill", d => d.amazon === true ? colors.amazon : d.amazon === false ? colors.bad : colors.muted)
+        .attr("stroke", d => d.family === "Claude" ? colors.claude : d.family === "Devstral" ? colors.devstral : "transparent")
+        .attr("stroke-width", 1.5)
+        .attr("opacity", 0.9)
+        .append("title")
+        .text(d => `${d.label} · ${d.family} · ${d.repo}\ntokens=${d.tokens} wall=${d.wall.toFixed(1)}s amazon=${d.amazon}`);
+      if (showLabels) {
+        dots.append("text").attr("class", "point-label")
+          .attr("x", 7).attr("y", 3)
+          .text(d => version === "__all__" ? `${d.label}:${d.repo}` : d.repo);
+      }
+      legend("#chart-scatter", [
+        { color: colors.devstral, label: "Ring = Devstral run" },
+        { color: colors.claude, label: "Ring = Claude run" },
+        { color: colors.amazon, label: "Amazon Success = True" },
+        { color: colors.bad, label: "Amazon Success = False" },
+      ]);
+    }
+    drawScatterFn = drawScatter;
+    if (sel && !sel._bound) {
+      sel.addEventListener("change", () => drawScatterFn && drawScatterFn());
+      sel._bound = true;
+    }
+    if (labelToggle && !labelToggle._bound) {
+      labelToggle.addEventListener("change", () => drawScatterFn && drawScatterFn());
+      labelToggle._bound = true;
+    }
+    drawScatter();
+  }
+
+  function drawBoard(conds) {
+    activeConds = conds;
+    renderKpis(conds);
+    barChart("#chart-pass", conds.map(c => ({
+      label: c.label, v: c.pass_at_1, color: familyColor(c)
+    })), {
+      format: d3.format(".0%"), yLabel: "pass@1",
+      legendItems: [
+        { color: colors.devstral, label: "Devstral Amazon pass@1" },
+        { color: colors.claude, label: "Claude Amazon pass@1" },
+        { color: colors.amazon, label: "Amazon Success = True (elsewhere)" },
+      ]
+    });
+    drawEffMatrix(conds);
+    drawAgentChart(conds);
+    drawTokensChart(conds);
+    barChart("#chart-wall", conds.map(c => ({ label: c.label, v: c.wall_time_s, color: familyColor(c) })), {
+      format: d => d3.format("~s")(d) + "s", color: colors.warn, yLabel: "seconds",
+      legendItems: [
+        { color: colors.devstral, label: "Devstral wall" },
+        { color: colors.claude, label: "Claude wall" },
+      ]
+    });
+    barChart("#chart-turns", conds.map(c => ({ label: c.label, v: c.mean_turns, color: familyColor(c) })), {
+      format: d3.format(".1f"), color: colors.blue, yLabel: "turns",
+      legendItems: [
+        { color: colors.devstral, label: "Devstral mean turns" },
+        { color: colors.claude, label: "Claude mean turns" },
+      ]
+    });
+    lineChart("#chart-tps", conds.map(c => ({
+      label: c.label, v: c.tokens_per_success, color: familyColor(c)
+    })), {
+      format: d3.format("~s"), color: colors.ink, yLabel: "tokens / win",
+      legendItems: [
+        { color: colors.ink, label: "Tokens per Amazon Success (line, ↓ better)" },
+        { color: colors.devstral, label: "Devstral point" },
+        { color: colors.claude, label: "Claude point" },
+      ]
+    });
+    barChart("#chart-f1", conds.map(c => ({ label: c.label, v: c.calibration_f1, color: familyColor(c) })), {
+      format: d3.format(".2f"), color: colors.agentPass, yLabel: "F1",
+      legendItems: [
+        { color: colors.devstral, label: "Devstral calibration F1" },
+        { color: colors.claude, label: "Claude calibration F1" },
+      ]
+    });
+    barChart("#chart-tools", conds.map(c => ({ label: c.label, v: c.tool_calls, color: familyColor(c) })), {
+      format: d3.format("~s"), color: colors.blue, yLabel: "calls",
+      legendItems: [
+        { color: colors.devstral, label: "Devstral tool calls" },
+        { color: colors.claude, label: "Claude tool calls" },
+      ]
+    });
+    drawStreak(conds);
+    setupScatter(conds);
+  }
+
+  function setTableFocus(runIds) {
+    const allow = runIds ? new Set(runIds) : null;
+    document.querySelectorAll("[data-run-id]").forEach(el => {
+      const id = el.getAttribute("data-run-id");
+      el.classList.toggle("hidden-run", !!(allow && !allow.has(id)));
+    });
+  }
+
+  function renderPairFlips(a, b) {
+    const host = document.getElementById("pair-flips");
+    if (!host || !a || !b) { if (host) host.innerHTML = ""; return; }
+    const byA = Object.fromEntries((a.repos || []).map(r => [r.instance_id, r]));
+    const byB = Object.fromEntries((b.repos || []).map(r => [r.instance_id, r]));
+    const ids = [...new Set([...Object.keys(byA), ...Object.keys(byB)])].sort();
+    const flips = ids.filter(id => {
+      const aa = byA[id] && byA[id].amazon;
+      const bb = byB[id] && byB[id].amazon;
+      return typeof aa === "boolean" && typeof bb === "boolean" && aa !== bb;
+    });
+    const da = (a.pass_at_1 != null && b.pass_at_1 != null)
+      ? ((a.pass_at_1 - b.pass_at_1) * 100).toFixed(1)
+      : "—";
+    let html = `<p class="muted"><strong>${a.label}</strong> vs <strong>${b.label}</strong> · `
+      + `Amazon ${a.amazon_success}/${a.amazon_total} vs ${b.amazon_success}/${b.amazon_total} `
+      + `(Δ pass@1 A−B = ${da} pp) · ${flips.length} Amazon flip(s)</p>`;
+    if (flips.length) {
+      html += `<div class="wrap"><table><thead><tr><th>Instance</th>`
+        + `<th>${a.family} ${a.version}</th><th>${b.family} ${b.version}</th></tr></thead><tbody>`;
+      flips.forEach(id => {
+        const short = id.split("__").slice(-1)[0];
+        const aa = byA[id].amazon ? "T" : "F";
+        const bb = byB[id].amazon ? "T" : "F";
+        html += `<tr class="flip"><td class="repo">${short}</td>`
+          + `<td class="am ${aa === "T" ? "am-true" : "am-false"}">${aa}</td>`
+          + `<td class="am ${bb === "T" ? "am-true" : "am-false"}">${bb}</td></tr>`;
+      });
+      html += "</tbody></table></div>";
+    }
+    host.innerHTML = html;
+  }
+
+  function applyPair() {
+    const aId = document.getElementById("pair-a").value;
+    const bId = document.getElementById("pair-b").value;
+    const status = document.getElementById("pair-status");
+    if (!aId || !bId || aId === bId) {
+      status.textContent = "Pick two different runs.";
+      status.classList.remove("active");
+      return;
+    }
+    const a = allConds.find(c => c.run_id === aId);
+    const b = allConds.find(c => c.run_id === bId);
+    if (!a || !b) return;
+    drawBoard([a, b]);
+    setTableFocus([aId, bId]);
+    renderPairFlips(a, b);
+    status.classList.add("active");
+    status.innerHTML = `Pair focus: <span class="fam-badge fam-${a.family.toLowerCase()}">${a.family}</span> `
+      + `${a.label} vs <span class="fam-badge fam-${b.family.toLowerCase()}">${b.family}</span> ${b.label}`;
+  }
+
+  function clearPair() {
+    drawBoard(allConds);
+    setTableFocus(null);
+    renderPairFlips(null, null);
+    const status = document.getElementById("pair-status");
+    status.classList.remove("active");
+    status.textContent = "Showing all runs.";
+  }
+
+  // Default pair dropdowns: latest Devstral vs Claude when both exist
+  (() => {
+    const aSel = document.getElementById("pair-a");
+    const bSel = document.getElementById("pair-b");
+    const claude = [...allConds].reverse().find(c => c.family === "Claude");
+    const devstral = [...allConds].reverse().find(c => c.family === "Devstral");
+    if (aSel && bSel && claude && devstral) {
+      aSel.value = devstral.run_id;
+      bSel.value = claude.run_id;
+    } else if (aSel && bSel && allConds.length >= 2) {
+      aSel.value = allConds[allConds.length - 2].run_id;
+      bSel.value = allConds[allConds.length - 1].run_id;
+    }
+    document.getElementById("pair-apply").addEventListener("click", applyPair);
+    document.getElementById("pair-clear").addEventListener("click", clearPair);
+  })();
+
+  drawBoard(allConds);
+  </script>
+</body>
+</html>

@@ -21,6 +21,7 @@ from migbench_pipeline.util.pom_inspect import (
     read_pom_java_props,
     read_spring_boot_version,
     spring_boot_major,
+    validate_pom_text,
 )
 
 SHELL_TAIL_LINES = 80
@@ -36,6 +37,7 @@ class ToolExecutor:
         shell_runner: ShellRunner | None = None,
         majors_override: list[int] | None = None,
         mvn_exit_override: int | None = None,
+        num_tests_override: int | None = None,
         turn: int = 0,
     ) -> None:
         self.paths = paths
@@ -43,6 +45,7 @@ class ToolExecutor:
         self.shell_runner = shell_runner
         self.majors_override = majors_override
         self.mvn_exit_override = mvn_exit_override
+        self.num_tests_override = num_tests_override
         self.turn = turn
         self._tool_seq = 0
 
@@ -150,6 +153,10 @@ class ToolExecutor:
         updated = text.replace(old, new, 1)
         if path.suffix == ".java" and updated.count("{") != updated.count("}"):
             return {"ok": False, "error": "edit rejected: unbalanced braces"}
+        if path.name == "pom.xml":
+            pom_err = validate_pom_text(updated)
+            if pom_err is not None:
+                return {"ok": False, "error": pom_err, "path": str(path)}
         try:
             path.write_text(updated, encoding="utf-8")
         except OSError as exc:
@@ -252,6 +259,7 @@ class ToolExecutor:
             shell_runner=self.shell_runner,
             majors_override=self.majors_override,
             mvn_exit_override=self.mvn_exit_override,
+            num_tests_override=self.num_tests_override,
         )
         return {"ok": bool(result.get("ok")), "result": result}
 
@@ -262,6 +270,7 @@ class ToolExecutor:
             shell_runner=self.shell_runner,
             majors_override=self.majors_override,
             mvn_exit_override=self.mvn_exit_override,
+            num_tests_override=self.num_tests_override,
         )
         return {
             "ok": all(r.get("ok") for r in results) if results else False,

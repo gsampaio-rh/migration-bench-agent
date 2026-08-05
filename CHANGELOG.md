@@ -1,5 +1,83 @@
 # Changelog
 
+## 1.1.8 — 2026-08-05
+
+Java-compile escalate grace: the first quality gate that surfaces a Java compile `error_signature` always fail-continues (injects compile-steer) even at the consecutive-failure threshold; a later failed gate may still escalate.
+
+### Agent
+- `hooks/on_yield.py`: one-shot grace on first `is_java_compile_signature` mvn_verify failure so L3 does not kill before the model sees Next actions
+
+### Scoreboard
+- Motivated by cloudiator canary (v1.1.7): steer correct on final QG but session ended same turn
+- Re-canary `…-v1.1.8-devstral-cloudiator-canary`: agent passed@36 + Amazon maximal Docker **1/1** (full n=15 pending)
+
+## 1.1.7 — 2026-08-05
+
+Compile-steer: when Maven already names a `.java` compile/symbol failure, quality-gate and fail-continue `next_actions` point at that file first; POM edits are the fallback.
+
+### Agent
+- New `tools/compile_steer.py`: `maven_failure_next_actions` uses `error_signature.path` for Java compile signatures (`cannot find symbol`, etc.)
+- `mvn_verify` tool + fail-continue copy share the same steering (workspace-relative path for `read_file`)
+
+### Scoreboard
+- Targeted at recovering compile-stuck trajectories (e.g. Guava API one-liners) without repo-specific recipes; full Amazon remasure pending
+
+## 1.1.6 — 2026-08-05
+
+Regenerate Amazon-aligned handover in-pipeline; yield gate on live floor gaps; transport retry for disconnects. Full gate remasure: pipeline → agent → Amazon (no clone from v1.1.2).
+
+### Pipeline / handover
+- Observe re-applies dependency floors before checks; merges bumps into `rewrite.json`
+- `blocking_facts` prioritizes remaining `dep_version_gap` lines (`dep floor gap: GAV from → to`)
+- Handover `goal.verifiers` includes `dependency_floors`
+
+### Agent
+- Yield suite always runs live `dependency_floors` (even on old handovers)
+- `RemoteDisconnected` / connection drops retry like timeouts → `provider_timeout`
+- Fail-continue copy for floor gaps; system instructions mention Amazon dep floors
+
+### Scoreboard
+- Amazon maximal `Success` is the only bench pass; `agent_status` is harness stop telemetry
+- Remasure `…-v1.1.6-devstral-floors15-gate` Amazon Docker **9/15** (pass@1=0.60) vs v1.1.4 **8/15** (+arteam) and v1.1.2 **10/15** (−cloudiator)
+- `scripts/compare_all_runs.py` → root `compare-all-runs.html` (default `--min-instances 15`; Amazon + agent matrix + metrics charts)
+
+## 1.1.5 — 2026-08-05
+
+Pre-rerun fixes for gate regressions (compact protocol, Surefire discovery, POM edit safety). Re-agent of `arteam` / `cloudiator` still pending.
+
+### Agent context
+- `aggressive_compact` role-safe tail: never start window on orphan `tool` after sticky `user` (fixes HTTP 400 `Unexpected role 'tool' after role 'user'`)
+- Compact sticky slims `last_quality_gate` verifier `stdout_tail` / `stderr_tail`
+
+### Quality gate / characterize
+- Surefire discovery scans `**/target/surefire-reports/TEST-*.xml` (multi-module); root-only path was false `ZERO_TESTS_DISCOVERED`
+
+### Tools
+- `edit_file` on `pom.xml` rejects non-well-formed XML and duplicate project-level Maven identity tags (`artifactId`, etc.) before write
+
+### Docs / scoreboard
+- Proof floors15 Amazon Docker remeasure = **10/15** (matches local). Gate v1.1.4 remains **8/15** until re-agent.
+
+## 1.1.4 — 2026-08-05
+
+Quality gate `num_tests>0`, assertive agent prompts, dependency-bump visibility.
+
+### Quality gate
+- `mvn_verify` requires exit_code=0 **and** Surefire `num_tests>0` (`ZERO_TESTS_DISCOVERED` otherwise)
+- Fail-continue / system / tool copy: Goal / Unmet / Evidence / Next / Do NOT (community-grounded rewrite)
+
+### Handover
+- Rewrite `dependency_bumps` surfaced in `blocking_facts` (sticky)
+
+### Eval wrapper
+- `write-eval-reports.py` maps Amazon `--use_docker` Final-eval paths (`/data/migrated_repo`) to `owner__repo` via GitHub URL (was leaving `success: null`)
+
+### Remeasure
+- Run `runs/20260805T121600Z-v1.1.4-devstral-floors15-gate`: agent passed=6 / escalated=7 / unknown=2; Amazon maximal Docker **8/15** (`pass@1=0.533`) vs proof floors15 **10/15**. Compare: `compare-vs-floors15.html`. Regressions: `arteam`, `cloudiator`.
+
+### Docs
+- Prompt rubric under `.harness/docs/findings/`; tech-debt / architecture synced
+
 ## 1.1.3 — 2026-08-05
 
 Agent hygiene reshape + durable architecture docs (no Amazon score change).

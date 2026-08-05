@@ -160,6 +160,7 @@ def test_check_class_majors_and_spring_boot_floor_tools(tmp_path: Path) -> None:
         handover=handover,
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         turn=1,
     )
     majors = ex.execute("check_class_majors", {})
@@ -177,6 +178,7 @@ def test_run_goal_verifiers_tool_suite(tmp_path: Path) -> None:
         handover=handover,
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         turn=1,
     )
     obs = ex.execute("run_goal_verifiers", {})

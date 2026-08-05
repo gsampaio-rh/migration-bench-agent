@@ -6,13 +6,17 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+_REPORT_GLOB = "target/surefire-reports/TEST-*.xml"
+
+
+def surefire_report_xmls(project_dir: Path) -> list[Path]:
+    """All Surefire TEST-*.xml under any module ``target/surefire-reports``."""
+    return sorted(project_dir.rglob(_REPORT_GLOB))
+
 
 def parse_surefire_reports(project_dir: Path) -> list[dict[str, Any]]:
-    reports_dir = project_dir / "target" / "surefire-reports"
-    if not reports_dir.is_dir():
-        return []
     rows: list[dict[str, Any]] = []
-    for path in sorted(reports_dir.glob("TEST-*.xml")):
+    for path in surefire_report_xmls(project_dir):
         rows.extend(_parse_one(path))
     return rows
 

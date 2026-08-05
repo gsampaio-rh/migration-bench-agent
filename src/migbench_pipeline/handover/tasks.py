@@ -119,6 +119,9 @@ def blocking_facts(
     regressions: list[dict[str, Any]],
 ) -> list[str]:
     facts: list[str] = []
+    # Remaining Amazon dep gaps first (facts capped at 5).
+    for gap_fact in _dep_floor_gap_facts(tasks):
+        facts.append(gap_fact)
     if majors and set(majors) != {REQUIRED_CLASS_MAJOR}:
         facts.append(
             f"compiled majors {majors} != required {{{REQUIRED_CLASS_MAJOR}}}"
@@ -145,9 +148,61 @@ def blocking_facts(
         facts.append(f"rewrite status={rewrite.get('status')}")
     if regressions:
         facts.append(f"{len(regressions)} characterization regression(s)")
+    bumps = rewrite.get("dependency_bumps") or []
+    if isinstance(bumps, list) and bumps:
+        unique_gavs: list[str] = []
+        seen: set[str] = set()
+        for bump in bumps:
+            if not isinstance(bump, dict):
+                continue
+            gav = bump.get("gav")
+            if not isinstance(gav, str) or not gav or gav in seen:
+                continue
+            seen.add(gav)
+            unique_gavs.append(gav)
+        if unique_gavs:
+            shown = unique_gavs[:3]
+            suffix = "…" if len(unique_gavs) > 3 else ""
+            facts.append(
+                "dependency floors applied: " + ", ".join(shown) + suffix
+            )
     if not facts and tasks:
         facts.append(f"{len(tasks)} residual task(s) remain")
     return facts[:5]
+
+
+def _dep_floor_gap_facts(tasks: list[dict[str, Any]]) -> list[str]:
+    """Build high-priority facts from residual dep_version_gap tasks."""
+    facts: list[str] = []
+    for task in tasks:
+        if task.get("check_id") != "dep_version_gap":
+            continue
+        title = str(task.get("title") or "")
+        # Observer messages look like:
+        # "dependency below floor: org.slf4j:slf4j-api 1.7.36 < 2.0.16"
+        parsed = _parse_dep_gap_title(title)
+        if parsed is not None:
+            gav, from_v, to_v = parsed
+            facts.append(f"dep floor gap: {gav} {from_v} → {to_v}")
+        elif title:
+            facts.append(f"dep floor gap: {title[:160]}")
+        if len(facts) >= 3:
+            break
+    return facts
+
+
+def _parse_dep_gap_title(title: str) -> tuple[str, str, str] | None:
+    # "dependency GAV version FROM below floor TO"
+    parts = title.split()
+    if (
+        len(parts) >= 7
+        and parts[0] == "dependency"
+        and parts[2] == "version"
+        and parts[4] == "below"
+        and parts[5] == "floor"
+    ):
+        return parts[1], parts[3], parts[6]
+    return None
 
 
 def goal_verifiers(*, spring_detected: bool = False) -> list[dict[str, Any]]:
@@ -155,12 +210,17 @@ def goal_verifiers(*, spring_detected: bool = False) -> list[dict[str, Any]]:
         {
             "id": "mvn_verify",
             "command": "mvn clean verify",
-            "expect": {"exit_code": 0},
+            "expect": {"exit_code": 0, "num_tests_min": 1},
         },
         {
             "id": "class_majors",
             "command": None,
             "expect": {"class_majors": [REQUIRED_CLASS_MAJOR]},
+        },
+        {
+            "id": "dependency_floors",
+            "command": None,
+            "expect": {"floor_gaps_empty": True},
         },
     ]
     if spring_detected:
@@ -181,8 +241,9 @@ def goal_success_criteria(*, spring_detected: bool = False) -> list[str]:
             "every error residual task, upgrading frameworks and dependencies "
             "as required"
         ),
-        "mvn clean verify exits 0",
+        "mvn clean verify exits 0 with num_tests>0 (Surefire discovery)",
         f"compiled class majors exactly {{{REQUIRED_CLASS_MAJOR}}}",
+        "no dependency floor gaps remain (Amazon dep versions)",
     ]
     if spring_detected:
         criteria.append(

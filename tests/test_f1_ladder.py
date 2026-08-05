@@ -155,6 +155,7 @@ def test_never_yield_warn_force_escalate(tmp_path: Path) -> None:
         provider=FakeProvider(script="never_yield"),
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] == "escalated"
@@ -187,6 +188,7 @@ def test_tools_then_yield_resets_starvation_counter(tmp_path: Path) -> None:
         provider=FakeProvider(script="tools_then_yield", tools_before_yield=2),
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] != "passed"  # boot2 still fails
@@ -212,6 +214,7 @@ def test_forced_quality_gate_can_still_pass(tmp_path: Path) -> None:
         provider=FakeProvider(script="never_yield"),
         majors_override=[61],
         mvn_exit_override=0,
+        num_tests_override=1,
         shell_runner=lambda c, cwd, t: (0, "ok", ""),
     )
     assert result["status"] == "passed"

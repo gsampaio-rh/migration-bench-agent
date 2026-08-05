@@ -5,20 +5,29 @@ Amazon / `final_eval` **nunca** no loop do agent.
 
 **Legenda:** `[x]` done · `[~]` in progress · `[ ]` open · `[–]` out / later · `[!]` keep-off
 
-**Release atual:** **v1.1.3** (`pyproject.toml` / `CHANGELOG.md`).  
-**Proof run:** `runs/20260804T224654Z-v1.1.2-devstral-floors15` (Amazon maximal **10/15**).  
-**Baseline:** `runs/20260804T210134Z-v1.1.1-devstral-catchup15` = **6/15**.
+**Release atual:** **v1.1.8** (`pyproject.toml` / `CHANGELOG.md`) — compile-steer + java-compile escalate grace.  
+**Best Amazon (optional compare):** `runs/20260804T224654Z-v1.1.2-devstral-floors15` = **10/15** Docker.  
+**Last full gate (primary compare):** `runs/20260805T121600Z-v1.1.4-devstral-floors15-gate` = **8/15** Docker.  
+**Latest remasure:** `runs/20260805T153200Z-v1.1.6-devstral-floors15-gate` = **9/15** Docker (+1 vs 1.1.4 arteam; −1 vs 1.1.2 cloudiator).  
+**Canary:** `…-v1.1.8-devstral-cloudiator-canary` Amazon maximal Docker **1/1** (recovered cloudiator; full n=15 pending).  
+**Scoreboard:** Amazon maximal `Success` only; `agent_status` = harness stop telemetry. Board: `compare-all-runs.html`.
 
 ---
 
 ## IN PROGRESS (agora)
 
-- [ ] **Quality gate vs Amazon tests** — agent can `passed` with Surefire `Tests run: 0` (JUnit4 on Boot3); Amazon maximal then fails. Fix: require `num_tests > 0` in gate and/or auto JUnit4→5 / `junit-vintage-engine` when Boot≥3.  
-  Evidência: oauth2 (JUnit5 hand-fix) e light-calendar (`junit-vintage-engine` hand-fix) destravaram wins 9–10 no floors15; **ainda não automatizado**.
-- [ ] **Hard fails (5 restantes)** — build/verify real, não “Tests run: 0”:
+- [x] **Quality gate `num_tests > 0`** — `mvn_verify` fails on exit 0 with zero Surefire cases (`ZERO_TESTS_DISCOVERED` + assertive fail-continue). Auto junit-vintage / JUnit4→5 still backlog (agent acts on gate feedback).
+- [x] **p3-full-run / gate remeasure** — agent batch + Amazon maximal Docker eval done on `…-floors15-gate` (**8/15**). Did not beat proof 10/15.
+- [x] **`aggressive_compact` role-safe** — v1.1.5: slice aligns to `assistant`↔`tool` pairs; slim QG tails in compact sticky. Was killing arteam/conversation-kit with HTTP 400.
+- [x] **Surefire multi-module discovery** — v1.1.5: `**/target/surefire-reports/TEST-*.xml` (false ZERO_TESTS on light-calendar / thrash on arteam+conversation-kit).
+- [x] **POM `edit_file` safety** — v1.1.5: reject non-well-formed / duplicate project-level identity tags before write (cloudiator-class damage).
+- [x] **v1.1.6 pipeline floors + yield floor gate + disconnect retry** — observe re-applies floors; `blocking_facts` gap lines; live `dependency_floors` on yield; `RemoteDisconnected` retries.
+- [x] **v1.1.6 full gate remasure** — Amazon **9/15** Docker; metrics + `report.html` vs v1.1.4 (8/15) / v1.1.2 (10/15); `compare-all-runs.html` regenerated. Flip: arteam F→T vs 1.1.4; cloudiator T→F vs 1.1.2.
+- [ ] **Hard fails (6 Amazon False on v1.1.6)** — build/verify real, não “Tests run: 0”:
 
   | Instance | Bloqueio | Próximo ataque |
   |---|---|---|
+  | `cloudiator__visor` | Guava `IperfSensor` / POM thrash | **v1.1.8 canary Amazon True** (grace+steer); confirm on n=15 |
   | `dhutchison__sonar-alloweddependencies-plugin` | `sonar-plugin-api:9.9…` fora do Central | pin floor Central / repo SonarSource |
   | `orctom__laputa` | rewrite fail + Surefire/Jacoco fork crash | plugin floors (jacoco/surefire) + SLF4J + reactor |
   | `mjeanroy__springmvc-mustache` | jakarta/javax inconsistente + JSP missing | Spring 6 / jakarta.servlet.jsp + reactor |
@@ -48,8 +57,8 @@ Código das Fases 1–4 **shipped**; Amazon proof **10/15** no floors15.
 - [x] **§7 Reactor sibling** — post-rewrite hygiene (`mvn install -DskipTests` multi-module) + `reactor_hygiene`  
 - [x] **§8 Mixed majors** — wipe `**/target` pós-rewrite + pré-characterize workspace  
 - [x] **Residuals** — observer `dep_version_gap` / `reactor_sibling_resolve` → `must_clear`  
-- [x] **§9 Eval wrapper** — `write-eval-reports.py` structured `failure_reasons` (dep gap / sibling / majors)  
-- [x] **Re-measure Amazon** — floors15 = **10/15** (meta ≥10 atingida)
+- [x] **§9 Eval wrapper** — `write-eval-reports.py` structured `failure_reasons` (dep gap / sibling / majors); Docker `/data/migrated_repo` → instance_id via GitHub URL  
+- [x] **Re-measure Amazon** — floors15 proof = **10/15** (meta ≥10); gate remeasure v1.1.4 Docker = **8/15** (não bateu proof)
 - [~] **Phase 5 `light-calendar` / JUnit discovery** — win Amazon via hand-fix (`junit-vintage-engine`); automação ainda aberta (ver IN PROGRESS quality gate)
 - [ ] Sticky HS opcional para assinatura sibling-SNAPSHOT (agent)
 - [ ] **Floors → test break (estrutural)** — ver nota abaixo; residual vira Surefire, agent escala em `workspace_tests`
@@ -62,7 +71,7 @@ O bump determinístico de deps (h2 1.4→2.x, poi 3→5, etc.) corre **sem** aju
 - menos `java17_bytecode` / dep-gap (pipeline “mais certo” em versões)
 - **mais** `workspace_tests` error tasks (Surefire vermelho por incompat API/comportamento)
 
-O agent então gasta o loop em falhas de teste; com `escalate_after_consecutive_failed_quality_gates=3` sai `escalated` **antes** de bater `max_turns`. Não é janela de timeout curta — é residual mais difícil + estratégia fraca em testes. Mitigações: floors condicionais / allowlist; pós-bump smoke; residual/handover com `dependency_bumps` em `blocking_facts`; agent better at test repair (#19 diagnose `mvn test` vs gate verify); só então mexer em `escalate_after`.
+O agent então gasta o loop em falhas de teste; com `escalate_after_consecutive_failed_quality_gates=3` sai `escalated` **antes** de bater `max_turns`. Não é janela de timeout curta — é residual mais difícil + estratégia fraca em testes. Mitigações: floors condicionais / allowlist; pós-bump smoke; residual/handover com `dependency_bumps` em `blocking_facts` (**shipped**); agent better at test repair (#19 diagnose `mvn test` vs gate verify); só então mexer em `escalate_after`.
 
 Evidência pós-10/15: **camunda** (H2 SQL / deployment) é o caso clássico desta classe.
 
@@ -169,6 +178,7 @@ Não move Amazon sozinho; útil em paralelo com hard-fails / quality gate.
 
 ## Próximo passo
 
-1. Automatizar **quality gate `num_tests > 0`** + JUnit4→5 / vintage (anti-regressão dos wins 9–10).  
-2. Atacar hard fails na ordem ROI: **sonar** → **laputa** → **mustache** → **zalando** → **camunda**.  
-3. Só depois: soft-floors / KB H2. Hygiene §1–§5 + layout docs done; `tools ↔ policy` cycle closed.
+1. Atacar hard fails na ordem ROI: **sonar** → **laputa** → **mustache** → **zalando** → **camunda** (repo-specific; not general harness).  
+2. Soft-floors / KB H2 (future).  
+3. Optional: auto junit-vintage se o agente não recuperar discovery via gate feedback.  
+Hygiene + `num_tests>0` gate + prompt rewrite shipped; full floors15 remeasure closes the gate initiative.

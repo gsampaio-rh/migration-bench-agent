@@ -326,7 +326,12 @@ def test_handover_spring_residual_writes_verifiers_and_dedup(
         "java17_bytecode",
     ]
     verifier_ids = [v["id"] for v in doc["goal"]["verifiers"]]
-    assert verifier_ids == ["mvn_verify", "class_majors", "spring_boot_floor"]
+    assert verifier_ids == [
+        "mvn_verify",
+        "class_majors",
+        "dependency_floors",
+        "spring_boot_floor",
+    ]
     boot_v = next(v for v in doc["goal"]["verifiers"] if v["id"] == "spring_boot_floor")
     assert boot_v["expect"]["spring_boot_major_min"] == 3
     assert any("Spring Boot major" in c for c in doc["goal"]["success_criteria"])
@@ -404,3 +409,44 @@ def test_init_task_state_must_clear_error_residuals() -> None:
     assert by_id["t1"]["must_clear"] is True
     assert by_id["t2"]["must_clear"] is True
     assert by_id["t3"]["must_clear"] is False
+
+
+def test_blocking_facts_includes_dependency_bumps() -> None:
+    from migbench_pipeline.handover.tasks import blocking_facts
+
+    facts = blocking_facts(
+        rewrite={
+            "status": "changed",
+            "dependency_bumps": [
+                {"gav": "com.h2database:h2", "from_version": "1.4.200", "to_version": "2.3.232"},
+                {"gav": "org.slf4j:slf4j-api", "from_version": "1.7.36", "to_version": "2.0.16"},
+            ],
+        },
+        majors=[61],
+        java_props={},
+        tasks=[],
+        regressions=[],
+    )
+    assert any("dependency floors applied" in f and "com.h2database:h2" in f for f in facts)
+
+
+def test_blocking_facts_prioritizes_dep_floor_gaps() -> None:
+    from migbench_pipeline.handover.tasks import blocking_facts
+
+    facts = blocking_facts(
+        rewrite={"status": "changed"},
+        majors=[61],
+        java_props={"java.version": "17"},
+        tasks=[
+            {
+                "check_id": "dep_version_gap",
+                "title": (
+                    "dependency org.slf4j:slf4j-api version 1.7.36 "
+                    "below floor 2.0.16"
+                ),
+            }
+        ],
+        regressions=[],
+    )
+    assert facts[0] == "dep floor gap: org.slf4j:slf4j-api 1.7.36 → 2.0.16"
+    assert any("rewrite status" in f for f in facts)

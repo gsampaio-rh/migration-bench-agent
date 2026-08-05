@@ -58,6 +58,23 @@ def test_parse_surefire(tmp_path: Path) -> None:
     assert rows[1]["status"] == "failed"
 
 
+def test_parse_surefire_multi_module(tmp_path: Path) -> None:
+    """Reports under module/target/surefire-reports must be counted."""
+    for mod, names in (("client", ("t1",)), ("server", ("t2", "t3"))):
+        reports = tmp_path / mod / "target" / "surefire-reports"
+        reports.mkdir(parents=True)
+        cases = "".join(
+            f'<testcase classname="{mod}" name="{n}"/>' for n in names
+        )
+        (reports / f"TEST-{mod}.xml").write_text(
+            f'<?xml version="1.0"?><testsuite>{cases}</testsuite>',
+            encoding="utf-8",
+        )
+    rows = parse_surefire_reports(tmp_path)
+    assert len(rows) == 3
+    assert {r["name"] for r in rows} == {"t1", "t2", "t3"}
+
+
 def test_characterize_baseline_and_workspace(
     fixtures_dir: Path, runs_root: Path
 ) -> None:

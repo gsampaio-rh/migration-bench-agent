@@ -85,16 +85,22 @@ If the LLM listens on the host, set `MIGBENCH_PODMAN_HOST_NET=1` or point
 ## Inner stop
 
 The agent's quality gate (`mvn_verify`, exclusive `class_majors`,
-optional `spring_boot_floor`, residual error tasks) is an **internal** harness
-gate. It is **not** the published Amazon / MigrationBench Class C maximal judge;
-`agent_status=passed` must not be treated as Amazon success.
+`dependency_floors`, optional `spring_boot_floor`, residual error tasks) is an
+**internal** harness stop. It is **not** the published Amazon / MigrationBench
+Class C maximal judge. Scoreboard gold is Amazon maximal `Success` only;
+`agent_status=passed` is harness lifecycle telemetry (stop/yield), not bench
+pass. Stop rules must push the workspace toward Amazon; when a rule diverges
+from Amazon sensors, fix the sensor/alignment — do not delete necessary gates.
 
 Lifecycle enforcement lives in `migbench_agent.hooks`, named by fire moment:
 `post_tool`, `on_tool_streak`, `on_yield` — deterministic harness hooks, not
 prompt soft-rules. Yield completion predicates live in
 `migbench_agent.policy.yield_completion`. Check + suite I/O lives in
 `migbench_agent.tools.goal_checks` (policy imports tools; not the reverse).
-Context assemble
+`mvn_verify` requires exit 0 and Surefire `num_tests>0` (all modules:
+`**/target/surefire-reports/TEST-*.xml`). `dependency_floors` fails yield while
+live `find_dependency_floor_gaps(workspace)` is non-empty (always merged into
+the suite, even if omitted from a copied handover). Context assemble
 (prepare/clear/sticky/compact) lives in `migbench_agent.context` (hygiene, not
 a hook); knobs in `migbench_agent.config` / `budget`; LLM copy in
 `migbench_agent.messages`. Task open/done queries live on
@@ -102,14 +108,15 @@ a hook); knobs in `migbench_agent.config` / `budget`; LLM copy in
 
 Pass only when **all** hold:
 
-1. Every `goal.verifiers` entry passes
+1. Every `goal.verifiers` entry passes (plus live `dependency_floors`)
 2. Every `tasks[]` item with `severity == "error"` is `done` (harness-reconciled)
 3. `goal.stop.require_all_verifiers` and `goal.stop.require_all_error_tasks_done`
 
-Verifiers include `mvn_verify`, `class_majors`, and (when Spring is detected)
-`spring_boot_floor` (Boot major ≥ 3). The model can run the same checks via
-named tools (`mvn_verify`, `check_class_majors`, `check_spring_boot_floor`,
-`run_goal_verifiers`); the authoritative pass/fail on yield is still policy.
+Verifiers include `mvn_verify`, `class_majors`, `dependency_floors`, and (when
+Spring is detected) `spring_boot_floor` (Boot major ≥ 3). The model can run the
+same checks via named tools (`mvn_verify`, `check_class_majors`,
+`check_spring_boot_floor`, `run_goal_verifiers`); the authoritative pass/fail
+on yield is still policy.
 
 ## Budget
 
