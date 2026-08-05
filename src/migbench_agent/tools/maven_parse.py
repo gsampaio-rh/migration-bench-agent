@@ -1,4 +1,4 @@
-"""Parse Maven/Surefire failure signals from tool output (no external eval)."""
+"""Parse Maven/Surefire failure output for tool/verifier observations."""
 
 from __future__ import annotations
 
@@ -139,13 +139,6 @@ def enrich_failure_observation(
             failures,
         )
     return out
-
-
-def summarize_failure_for_sticky(sig: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not isinstance(sig, dict) or not sig:
-        return None
-    keep = ("module", "goal", "message", "path", "exit_code")
-    return {k: sig[k] for k in keep if k in sig and sig[k] is not None}
 
 
 def _extract_module(text: str) -> str | None:

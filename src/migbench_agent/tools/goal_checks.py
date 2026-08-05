@@ -1,13 +1,16 @@
-"""Deterministic goal.verifiers runners (I/O / subprocess OK)."""
+"""Run individual goal.verifiers checks (I/O / subprocess).
+
+Used by named check tools and by ``policy.yield_completion.run_goal_verifiers``.
+"""
 
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
-from migbench_agent.policy.maven_signals import enrich_failure_observation
+from migbench_agent.config import mvn_timeout_sec
+from migbench_agent.tools.maven_parse import enrich_failure_observation
 from migbench_pipeline.util.pom_inspect import (
     class_majors,
     read_spring_boot_version,
@@ -31,14 +34,7 @@ def default_shell_runner(
     return proc.returncode, proc.stdout or "", proc.stderr or ""
 
 
-def mvn_timeout_sec() -> int:
-    raw = os.environ.get("MIGBENCH_AGENT_MVN_TIMEOUT_SEC")
-    if raw and raw.isdigit():
-        return int(raw)
-    return 600
-
-
-def run_one_verifier(
+def run_goal_check(
     verifier: dict[str, Any],
     *,
     workspace: Path,
@@ -97,30 +93,6 @@ def run_one_verifier(
         }
 
     return {"id": vid, "ok": False, "error": f"unknown verifier {vid!r}"}
-
-
-def run_all_verifiers(
-    handover: dict[str, Any],
-    *,
-    workspace: Path,
-    shell_runner: ShellRunner | None = None,
-    majors_override: list[int] | None = None,
-    mvn_exit_override: int | None = None,
-) -> list[dict[str, Any]]:
-    results = []
-    for verifier in handover.get("goal", {}).get("verifiers") or []:
-        if not isinstance(verifier, dict):
-            continue
-        results.append(
-            run_one_verifier(
-                verifier,
-                workspace=workspace,
-                shell_runner=shell_runner,
-                majors_override=majors_override,
-                mvn_exit_override=mvn_exit_override,
-            )
-        )
-    return results
 
 
 def _tail_lines(text: str, n: int) -> str:

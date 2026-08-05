@@ -201,7 +201,7 @@ def goal_stop() -> dict[str, bool]:
 def agent_budget() -> dict[str, int]:
     return {
         "max_turns": 80,
-        "escalate_after_consecutive_failed_stop_evals": 3,
+        "escalate_after_consecutive_failed_quality_gates": 3,
         "yield_starvation_warn_after": 8,
         "yield_starvation_force_after": 12,
     }

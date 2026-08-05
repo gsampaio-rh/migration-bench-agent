@@ -7,13 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from migbench_agent.errors import AgentError
-from migbench_agent.policy.verifiers import (
-    ShellRunner,
-    mvn_timeout_sec,
-    run_all_verifiers,
-    run_one_verifier,
-)
-from migbench_agent.policy.maven_signals import enrich_failure_observation
+from migbench_agent.config import mvn_timeout_sec
+from migbench_agent.policy.yield_completion import run_goal_verifiers
+from migbench_agent.tools.goal_checks import ShellRunner, run_goal_check
+from migbench_agent.tools.maven_parse import enrich_failure_observation
 from migbench_agent.tools.schemas import READ_WINDOW
 from migbench_agent.tools.shell_policy import command_denied
 from migbench_agent.workspace.paths import AgentPaths, ensure_under_workspace
@@ -56,8 +53,14 @@ class ToolExecutor:
                 return self._edit_file(arguments)
             if name == "shell":
                 return self._shell(arguments)
-            if name == "run_verifier":
-                return self._run_verifier(arguments)
+            if name == "mvn_verify":
+                return self._run_named_verifier("mvn_verify")
+            if name == "check_class_majors":
+                return self._run_named_verifier("class_majors")
+            if name == "check_spring_boot_floor":
+                return self._run_named_verifier("spring_boot_floor")
+            if name == "run_goal_verifiers":
+                return self._run_goal_verifiers()
             if name == "inspect_pom":
                 return self._inspect_pom()
             return {"ok": False, "error": f"unknown tool {name!r}"}
@@ -225,51 +228,42 @@ class ToolExecutor:
             )
         return result
 
-    def _run_verifier(self, args: dict[str, Any]) -> dict[str, Any]:
-        vid = args.get("id")
-        if not vid or vid == "all":
-            results = run_all_verifiers(
-                self.handover,
-                workspace=self.paths.workspace,
-                shell_runner=self.shell_runner,
-                majors_override=self.majors_override,
-                mvn_exit_override=self.mvn_exit_override,
-            )
-            enriched = [
-                self._enrich_verifier_result(r) for r in results
-            ]
-            return {
-                "ok": all(r.get("ok") for r in enriched),
-                "results": enriched,
-            }
+    def _run_named_verifier(self, verifier_id: str) -> dict[str, Any]:
         verifiers = (self.handover.get("goal") or {}).get("verifiers") or []
-        match = next((v for v in verifiers if v.get("id") == vid), None)
+        match = next(
+            (
+                v
+                for v in verifiers
+                if isinstance(v, dict) and v.get("id") == verifier_id
+            ),
+            None,
+        )
         if match is None:
-            return {"ok": False, "error": f"unknown verifier {vid!r}"}
-        result = run_one_verifier(
+            return {
+                "ok": False,
+                "error": f"handover has no {verifier_id!r} verifier",
+            }
+        result = run_goal_check(
             match,
             workspace=self.paths.workspace,
             shell_runner=self.shell_runner,
             majors_override=self.majors_override,
             mvn_exit_override=self.mvn_exit_override,
         )
-        result = self._enrich_verifier_result(result)
         return {"ok": bool(result.get("ok")), "result": result}
 
-    def _enrich_verifier_result(self, result: dict[str, Any]) -> dict[str, Any]:
-        if result.get("ok"):
-            return result
-        if result.get("id") != "mvn_verify":
-            return result
-        stdout = str(result.get("stdout_tail") or "")
-        stderr = str(result.get("stderr_tail") or "")
-        # Prefer full logs when tails came from a truncated run via shell_runner
-        # that only returned short text — still parse what we have.
-        exit_code = result.get("exit_code")
-        code = int(exit_code) if isinstance(exit_code, int) else None
-        return enrich_failure_observation(
-            result, stdout=stdout, stderr=stderr, exit_code=code
+    def _run_goal_verifiers(self) -> dict[str, Any]:
+        results = run_goal_verifiers(
+            self.handover,
+            workspace=self.paths.workspace,
+            shell_runner=self.shell_runner,
+            majors_override=self.majors_override,
+            mvn_exit_override=self.mvn_exit_override,
         )
+        return {
+            "ok": all(r.get("ok") for r in results) if results else False,
+            "results": results,
+        }
 
     def _inspect_pom(self) -> dict[str, Any]:
         pom = self.paths.workspace / "pom.xml"

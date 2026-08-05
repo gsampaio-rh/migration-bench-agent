@@ -1,4 +1,4 @@
-"""F1 yield-starvation ladder: warn → force stop-eval → escalate."""
+"""F1 yield-starvation ladder: warn → force quality-gate → escalate."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 
 from migbench_agent.harness import run_agent
 from migbench_agent.llm import FakeProvider
-from migbench_agent.policy.budget import (
+from migbench_agent.budget import (
     DEFAULT_YIELD_STARVATION_FORCE_AFTER,
     DEFAULT_YIELD_STARVATION_WARN_AFTER,
     resolve_yield_starvation_thresholds,
@@ -148,7 +148,7 @@ def test_never_yield_warn_force_escalate(tmp_path: Path) -> None:
     handover["budget"]["max_turns"] = 20
     handover["budget"]["yield_starvation_warn_after"] = 2
     handover["budget"]["yield_starvation_force_after"] = 3
-    handover["budget"]["escalate_after_consecutive_failed_stop_evals"] = 2
+    handover["budget"]["escalate_after_consecutive_failed_quality_gates"] = 2
     result = run_agent(
         handover=handover,
         paths=paths,
@@ -161,11 +161,11 @@ def test_never_yield_warn_force_escalate(tmp_path: Path) -> None:
     assert result["status"] != "budget_exhausted"
     events = _trace_events(paths.agent_dir)
     types = [e.get("type") for e in events]
-    assert "stop_eval" in types
+    assert "quality_gate" in types
     assert "yield_starvation_warn" in types
     warn_ev = next(e for e in events if e.get("type") == "yield_starvation_warn")
-    stop_ev = next(e for e in events if e.get("type") == "stop_eval")
-    assert warn_ev["turn"] < stop_ev["turn"]
+    gate_ev = next(e for e in events if e.get("type") == "quality_gate")
+    assert warn_ev["turn"] < gate_ev["turn"]
     t_warn = warn_ev["turn"]
     assert any(
         e.get("type") == "llm_request" and e.get("turn", 0) > t_warn for e in events
@@ -180,7 +180,7 @@ def test_tools_then_yield_resets_starvation_counter(tmp_path: Path) -> None:
     handover["budget"]["max_turns"] = 12
     handover["budget"]["yield_starvation_warn_after"] = 2
     handover["budget"]["yield_starvation_force_after"] = 8
-    handover["budget"]["escalate_after_consecutive_failed_stop_evals"] = 10
+    handover["budget"]["escalate_after_consecutive_failed_quality_gates"] = 10
     result = run_agent(
         handover=handover,
         paths=paths,
@@ -200,12 +200,12 @@ def test_tools_then_yield_resets_starvation_counter(tmp_path: Path) -> None:
     assert warns[1]["turn"] == 5
 
 
-def test_forced_stop_eval_can_still_pass(tmp_path: Path) -> None:
+def test_forced_quality_gate_can_still_pass(tmp_path: Path) -> None:
     handover, paths = _layout(tmp_path, boot="3.2.0")
     handover["budget"]["max_turns"] = 10
     handover["budget"]["yield_starvation_warn_after"] = 1
     handover["budget"]["yield_starvation_force_after"] = 2
-    handover["budget"]["escalate_after_consecutive_failed_stop_evals"] = 5
+    handover["budget"]["escalate_after_consecutive_failed_quality_gates"] = 5
     result = run_agent(
         handover=handover,
         paths=paths,
@@ -216,5 +216,5 @@ def test_forced_stop_eval_can_still_pass(tmp_path: Path) -> None:
     )
     assert result["status"] == "passed"
     events = _trace_events(paths.agent_dir)
-    stop = next(e for e in events if e.get("type") == "stop_eval")
-    assert stop.get("forced") is True
+    gate = next(e for e in events if e.get("type") == "quality_gate")
+    assert gate.get("forced") is True

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.1.3 — 2026-08-05
+
+Agent hygiene reshape + durable architecture docs (no Amazon score change).
+
+### Agent package layout
+- Hooks by fire moment: `post_tool`, `on_tool_streak`, `on_yield`
+- `context/` assemble (prepare/clear/sticky/compact); knobs in `config.py` / `budget.py`
+- `policy/` = yield completion only; check I/O in `tools/goal_checks`
+- Named check tools: `mvn_verify`, `check_class_majors`, `check_spring_boot_floor`, `run_goal_verifiers`
+- `stop_eval` → `quality_gate` across API, sticky JSON, budget, trace events
+- Task open/done queries on `artifacts.task_state`; session tracing in `observability/`
+
+### Docs
+- `docs/agent-architecture.md` + architecture audit (score B; known `tools ↔ policy` cycle debt)
+- Synced `docs/residual-agent.md` and `docs/tech-debt.md` §C
+
 ## 1.1.2 — 2026-08-05
 
 Amazon maximal uplift path on corpus-15 (Devstral floors15) plus resilience / floors / report polish.

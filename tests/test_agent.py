@@ -8,9 +8,12 @@ from typing import Any
 
 from migbench_agent.harness import run_agent
 from migbench_agent.llm import FakeProvider
-from migbench_agent.policy.context import estimate_chars, prepare_messages_for_model
-from migbench_agent.policy.stop import reconcile_tasks, stop_eval_passed
-from migbench_agent.policy.verifiers import run_all_verifiers
+from migbench_agent.context import estimate_chars, prepare_messages_for_model
+from migbench_agent.policy.yield_completion import (
+    completion_yield_passed,
+    reconcile_tasks,
+    run_goal_verifiers,
+)
 from migbench_agent.tools import ToolExecutor
 from migbench_agent.workspace.paths import AgentPaths, resolve_from_handover
 from migbench_pipeline.handover.tasks import (
@@ -102,9 +105,9 @@ def _layout(tmp: Path, boot: str = "2.1.3.RELEASE") -> tuple[dict[str, Any], Age
     return doc, paths
 
 
-def test_stop_eval_fails_on_boot2_even_if_majors_and_mvn_ok(tmp_path: Path) -> None:
+def test_quality_gate_fails_on_boot2_even_if_majors_and_mvn_ok(tmp_path: Path) -> None:
     handover, paths = _layout(tmp_path, boot="2.1.3.RELEASE")
-    results = run_all_verifiers(
+    results = run_goal_verifiers(
         handover,
         workspace=paths.workspace,
         majors_override=[61],
@@ -126,12 +129,12 @@ def test_stop_eval_fails_on_boot2_even_if_majors_and_mvn_ok(tmp_path: Path) -> N
         ]
     }
     state = reconcile_tasks(state, results)
-    assert stop_eval_passed(handover, state, results) is False
+    assert completion_yield_passed(handover, state, results) is False
 
 
-def test_stop_eval_passes_boot3_majors_mvn(tmp_path: Path) -> None:
+def test_quality_gate_passes_boot3_majors_mvn(tmp_path: Path) -> None:
     handover, paths = _layout(tmp_path, boot="3.2.0")
-    results = run_all_verifiers(
+    results = run_goal_verifiers(
         handover,
         workspace=paths.workspace,
         majors_override=[61],
@@ -150,7 +153,7 @@ def test_stop_eval_passes_boot3_majors_mvn(tmp_path: Path) -> None:
     }
     state = reconcile_tasks(state, results)
     assert all(t["status"] == "done" for t in state["tasks"])
-    assert stop_eval_passed(handover, state, results) is True
+    assert completion_yield_passed(handover, state, results) is True
 
 
 def test_shell_denies_eval_commands(tmp_path: Path) -> None:
@@ -288,7 +291,7 @@ def test_fake_repair_passes(tmp_path: Path) -> None:
 def test_fake_escalate(tmp_path: Path) -> None:
     handover, paths = _layout(tmp_path, boot="2.1.3.RELEASE")
     handover["budget"]["max_turns"] = 20
-    handover["budget"]["escalate_after_consecutive_failed_stop_evals"] = 3
+    handover["budget"]["escalate_after_consecutive_failed_quality_gates"] = 3
     result = run_agent(
         handover=handover,
         paths=paths,
@@ -371,7 +374,7 @@ def test_context_prepare_does_not_keep_huge_tool_payloads() -> None:
         messages,
         handover=handover,
         task_state=task_state,
-        last_stop_eval=None,
+        last_quality_gate=None,
         mutating_turn_indices=[1, 2, 3, 4, 5],
     )
     joined = json.dumps(prepared)

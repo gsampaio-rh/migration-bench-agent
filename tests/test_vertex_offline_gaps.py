@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from migbench_agent.policy.context import build_initial_messages
+from migbench_agent.context import build_initial_messages
 from migbench_agent.llm import build_provider
 from migbench_agent.llm.vertex_claude import (
     ANTHROPIC_VERTEX_VERSION,

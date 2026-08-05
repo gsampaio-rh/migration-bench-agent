@@ -86,8 +86,8 @@ class FakeProvider:
                 tool_calls=[
                     ToolCall(
                         id="c3",
-                        name="run_verifier",
-                        arguments={"id": "all"},
+                        name="mvn_verify",
+                        arguments={},
                     )
                 ],
                 model="fake",
@@ -99,7 +99,7 @@ class FakeProvider:
 
     def _escalate_step(self) -> ProviderResult:
         # Odd steps: mutate a comment marker while leaving Boot 2.x
-        # Even steps: yield for stop-eval
+        # Even steps: yield for quality gate
         cycle = (self._step - 1) % 2
         round_i = (self._step - 1) // 2
         if cycle == 0:

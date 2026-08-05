@@ -5,7 +5,7 @@ Amazon / `final_eval` **nunca** no loop do agent.
 
 **Legenda:** `[x]` done · `[~]` in progress · `[ ]` open · `[–]` out / later · `[!]` keep-off
 
-**Release atual:** **v1.1.2** (`pyproject.toml` / `CHANGELOG.md`).  
+**Release atual:** **v1.1.3** (`pyproject.toml` / `CHANGELOG.md`).  
 **Proof run:** `runs/20260804T224654Z-v1.1.2-devstral-floors15` (Amazon maximal **10/15**).  
 **Baseline:** `runs/20260804T210134Z-v1.1.1-devstral-catchup15` = **6/15**.
 
@@ -13,7 +13,7 @@ Amazon / `final_eval` **nunca** no loop do agent.
 
 ## IN PROGRESS (agora)
 
-- [ ] **Stop-eval vs Amazon tests** — agent can `passed` with Surefire `Tests run: 0` (JUnit4 on Boot3); Amazon maximal then fails. Fix: require `num_tests > 0` in gate and/or auto JUnit4→5 / `junit-vintage-engine` when Boot≥3.  
+- [ ] **Quality gate vs Amazon tests** — agent can `passed` with Surefire `Tests run: 0` (JUnit4 on Boot3); Amazon maximal then fails. Fix: require `num_tests > 0` in gate and/or auto JUnit4→5 / `junit-vintage-engine` when Boot≥3.  
   Evidência: oauth2 (JUnit5 hand-fix) e light-calendar (`junit-vintage-engine` hand-fix) destravaram wins 9–10 no floors15; **ainda não automatizado**.
 - [ ] **Hard fails (5 restantes)** — build/verify real, não “Tests run: 0”:
 
@@ -50,7 +50,7 @@ Código das Fases 1–4 **shipped**; Amazon proof **10/15** no floors15.
 - [x] **Residuals** — observer `dep_version_gap` / `reactor_sibling_resolve` → `must_clear`  
 - [x] **§9 Eval wrapper** — `write-eval-reports.py` structured `failure_reasons` (dep gap / sibling / majors)  
 - [x] **Re-measure Amazon** — floors15 = **10/15** (meta ≥10 atingida)
-- [~] **Phase 5 `light-calendar` / JUnit discovery** — win Amazon via hand-fix (`junit-vintage-engine`); automação ainda aberta (ver IN PROGRESS stop-eval)
+- [~] **Phase 5 `light-calendar` / JUnit discovery** — win Amazon via hand-fix (`junit-vintage-engine`); automação ainda aberta (ver IN PROGRESS quality gate)
 - [ ] Sticky HS opcional para assinatura sibling-SNAPSHOT (agent)
 - [ ] **Floors → test break (estrutural)** — ver nota abaixo; residual vira Surefire, agent escala em `workspace_tests`
 - [ ] **Floor migration knowledge base (futuro)** — ver nota abaixo; mapa GAV → recipe OpenRewrite / soft-floor / agent; não snowflake ad hoc
@@ -62,7 +62,7 @@ O bump determinístico de deps (h2 1.4→2.x, poi 3→5, etc.) corre **sem** aju
 - menos `java17_bytecode` / dep-gap (pipeline “mais certo” em versões)
 - **mais** `workspace_tests` error tasks (Surefire vermelho por incompat API/comportamento)
 
-O agent então gasta o loop em falhas de teste; com `escalate_after_consecutive_failed_stop_evals=3` sai `escalated` **antes** de bater `max_turns`. Não é janela de timeout curta — é residual mais difícil + estratégia fraca em testes. Mitigações: floors condicionais / allowlist; pós-bump smoke; residual/handover com `dependency_bumps` em `blocking_facts`; agent better at test repair (#19 diagnose `mvn test` vs gate verify); só então mexer em `escalate_after`.
+O agent então gasta o loop em falhas de teste; com `escalate_after_consecutive_failed_quality_gates=3` sai `escalated` **antes** de bater `max_turns`. Não é janela de timeout curta — é residual mais difícil + estratégia fraca em testes. Mitigações: floors condicionais / allowlist; pós-bump smoke; residual/handover com `dependency_bumps` em `blocking_facts`; agent better at test repair (#19 diagnose `mvn test` vs gate verify); só então mexer em `escalate_after`.
 
 Evidência pós-10/15: **camunda** (H2 SQL / deployment) é o caso clássico desta classe.
 
@@ -97,15 +97,21 @@ Knob histórico `devstral_catchup_hs_gate_f1` (baseline Amazon **6/15** pré-flo
 
 ## C. Agent hygiene (tech-debt §1–§5)
 
-Não move Amazon sozinho; útil em paralelo com hard-fails / stop-eval gate.
+Não move Amazon sozinho; útil em paralelo com hard-fails / quality gate.
 
-- [ ] **§1** Reescrever jargon `stop-eval` / `eval` em `messages/prompts.py` → yield/quality-gate  
-- [ ] **§2** Extrair `harness.py` (~415) → stop-gate / yield-ladder / signals  
-- [ ] **§3** Separar `artifacts/state.py` — layout vs residual-runtime  
-- [ ] **§4** Split `artifacts/trace.py` → observability package  
-- [ ] **§5** Split `policy/context.py` — knobs vs assemble (manter wording em `messages/`)
+- [x] **§1** Reescrever jargon em `messages/prompts.py` → yield/quality-gate
+- [x] **§2** Extrair `harness.py` → `hooks/` por momento (`post_tool` / `on_tool_streak` / `on_yield`); loop magro no harness
+- [x] **§3** Separar `artifacts/state.py` — `dirs.py` (mkdir) + `task_state.py` (≠ pipeline `residual_graph`)
+- [x] **§4** Split `artifacts/trace.py` → `observability/` (`events` / `console` / `llm_turns` / `token_totals` + `AgentTrace` facade)
+- [x] **§5** Split knobs vs assemble (wording em `messages/`)  
+  Knobs → `migbench_agent/config.py`; assemble → `migbench_agent/context/`
+  (`prepare` / `clear` / `sticky` / `compact`; hygiene, not a hook).
+  Rules-vs-apply deferred.
+- [x] **Code/trace rename** — `stop_eval` → `quality_gate` (API, sticky JSON, budget knob, `trace.jsonl` event); legacy budget key dropped
 - [x] **LLM timeout → `provider_timeout`** — shipped v1.1.2 (`request_timeout` + retries + status no harness)
 - [x] **Eval precisa do `.venv` (GitPython)** — shipped v1.1.2 (`run-external-eval.sh` prefer `.venv`)
+- [x] **Post-hygiene layout** — `policy/` = yield completion only; `tools/goal_checks` + named check tools; `budget.py` at package root; docs in `docs/agent-architecture.md`
+- [ ] **Break `tools ↔ policy` import cycle** — policy should not import `tools.goal_checks`; wire ports from harness (see architecture audit score B)
 
 ---
 
@@ -163,6 +169,6 @@ Não move Amazon sozinho; útil em paralelo com hard-fails / stop-eval gate.
 
 ## Próximo passo
 
-1. Automatizar **stop-eval `num_tests > 0`** + JUnit4→5 / vintage (anti-regressão dos wins 9–10).  
+1. Automatizar **quality gate `num_tests > 0`** + JUnit4→5 / vintage (anti-regressão dos wins 9–10).  
 2. Atacar hard fails na ordem ROI: **sonar** → **laputa** → **mustache** → **zalando** → **camunda**.  
-3. Só depois: soft-floors / KB H2, ou hygiene §1–§5.
+3. Só depois: soft-floors / KB H2. Hygiene §1–§5 + layout docs done; optional follow-up: break `tools ↔ policy` cycle.

@@ -118,7 +118,12 @@ def _trace_stats(run_dir: Path, instance_id: str) -> dict:
             tool_fail += 1
         else:
             tool_ok += 1
-        if name == "run_verifier":
+        if name in {
+            "mvn_verify",
+            "check_class_majors",
+            "check_spring_boot_floor",
+            "run_goal_verifiers",
+        }:
             verifier_runs += 1
             if ok is False:
                 verifier_fail += 1

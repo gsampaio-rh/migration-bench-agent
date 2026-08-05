@@ -8,7 +8,7 @@ from typing import Any
 
 from migbench_agent.harness import run_agent
 from migbench_agent.llm import FakeProvider
-from migbench_agent.policy.verifiers import run_one_verifier
+from migbench_agent.tools.goal_checks import run_goal_check
 from migbench_agent.workspace.paths import resolve_from_handover
 from migbench_pipeline.handover.tasks import (
     agent_budget,
@@ -124,15 +124,15 @@ def test_class_majors_exclusive_set(tmp_path: Path) -> None:
     verifier = next(
         v for v in handover["goal"]["verifiers"] if v["id"] == "class_majors"
     )
-    mixed = run_one_verifier(
+    mixed = run_goal_check(
         verifier, workspace=paths.workspace, majors_override=[52, 61]
     )
     assert mixed["ok"] is False
-    only = run_one_verifier(
+    only = run_goal_check(
         verifier, workspace=paths.workspace, majors_override=[61]
     )
     assert only["ok"] is True
-    empty = run_one_verifier(
+    empty = run_goal_check(
         verifier, workspace=paths.workspace, majors_override=[]
     )
     assert empty["ok"] is False

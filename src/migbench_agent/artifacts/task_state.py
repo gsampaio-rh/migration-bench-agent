@@ -1,4 +1,12 @@
-"""Persist task_state.json and result.json."""
+"""Read/write ``agent/task_state.json`` and ``agent/result.json``.
+
+``task_state.json`` is the agent's slim projection of ``handover.tasks[]``
+(open/done, ``must_clear``, ``depends_on``, sticky HS fields). It is **not**
+the pipeline residual graph (``stages/residual/result.json`` /
+``residual_graph``).
+
+Also owns read-only queries over in-memory ``task_state`` dicts.
+"""
 
 from __future__ import annotations
 
@@ -12,12 +20,34 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def init_agent_dir(agent_dir: Path) -> None:
-    agent_dir.mkdir(parents=True, exist_ok=True)
-    (agent_dir / "tool_logs").mkdir(parents=True, exist_ok=True)
+def open_error_tasks(task_state: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        t
+        for t in task_state.get("tasks") or []
+        if t.get("must_clear") and t.get("status") != "done"
+    ]
+
+
+def error_tasks_all_done(task_state: dict[str, Any]) -> bool:
+    for task in task_state.get("tasks") or []:
+        if task.get("must_clear") and task.get("status") != "done":
+            return False
+    return True
+
+
+def has_process_failure(task_state: dict[str, Any]) -> bool:
+    for task in task_state.get("tasks") or []:
+        if not task.get("must_clear") or task.get("status") == "done":
+            continue
+        if task.get("kind") == "process_failure":
+            return True
+        if ":process_failure" in str(task.get("id") or ""):
+            return True
+    return False
 
 
 def init_task_state(handover: dict[str, Any]) -> dict[str, Any]:
+    """Project handover tasks into ``task_state.json`` shape."""
     tasks = []
     for task in handover.get("tasks") or []:
         if not isinstance(task, dict):

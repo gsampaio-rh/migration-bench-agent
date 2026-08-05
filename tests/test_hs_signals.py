@@ -8,17 +8,16 @@ import re
 from pathlib import Path
 from typing import Any
 
-from migbench_agent.artifacts.state import init_agent_dir, init_task_state, write_task_state
-from migbench_agent.policy.context import (
-    CLEAR_AFTER_MUTATING_TURNS,
-    prepare_messages_for_model,
-    sticky_user_payload,
-)
-from migbench_agent.policy.maven_signals import (
+from migbench_agent.artifacts.dirs import init_agent_dir
+from migbench_agent.artifacts.task_state import init_task_state, write_task_state
+from migbench_agent.config import CLEAR_AFTER_MUTATING_TURNS
+from migbench_agent.messages import sticky_user_payload
+from migbench_agent.context import prepare_messages_for_model
+from migbench_agent.tools.maven_parse import (
     parse_maven_error_signature,
     parse_surefire_failures,
 )
-from migbench_agent.policy.verifiers import run_one_verifier
+from migbench_agent.tools.goal_checks import run_goal_check
 from migbench_agent.tools.executor import SHELL_TAIL_LINES, ToolExecutor
 from migbench_agent.workspace.paths import resolve_from_handover
 from migbench_pipeline.handover.tasks import (
@@ -139,7 +138,7 @@ def test_shell_compile_failure_has_error_signature(tmp_path: Path) -> None:
     assert sig["module"] == "oauth2-with-jira"
 
 
-def test_run_verifier_mvn_verify_nested_error_signature(tmp_path: Path) -> None:
+def test_mvn_verify_tool_nested_error_signature(tmp_path: Path) -> None:
     handover, paths = _layout(tmp_path)
 
     def runner(command: str, cwd: Path, timeout: int) -> tuple[int, str, str]:
@@ -148,10 +147,43 @@ def test_run_verifier_mvn_verify_nested_error_signature(tmp_path: Path) -> None:
     ex = ToolExecutor(
         paths=paths, handover=handover, shell_runner=runner, turn=1
     )
-    obs = ex.execute("run_verifier", {"id": "mvn_verify"})
+    obs = ex.execute("mvn_verify", {})
     assert obs["ok"] is False
     nested = obs["result"]
     assert "ERROR" in nested["error_signature"]["message"]
+
+
+def test_check_class_majors_and_spring_boot_floor_tools(tmp_path: Path) -> None:
+    handover, paths = _layout(tmp_path)
+    ex = ToolExecutor(
+        paths=paths,
+        handover=handover,
+        majors_override=[61],
+        mvn_exit_override=0,
+        turn=1,
+    )
+    majors = ex.execute("check_class_majors", {})
+    assert majors["ok"] is True
+    assert majors["result"]["class_majors"] == [61]
+    boot = ex.execute("check_spring_boot_floor", {})
+    assert boot["ok"] is True
+    assert boot["result"]["spring_boot_major"] == 3
+
+
+def test_run_goal_verifiers_tool_suite(tmp_path: Path) -> None:
+    handover, paths = _layout(tmp_path)
+    ex = ToolExecutor(
+        paths=paths,
+        handover=handover,
+        majors_override=[61],
+        mvn_exit_override=0,
+        turn=1,
+    )
+    obs = ex.execute("run_goal_verifiers", {})
+    assert obs["ok"] is True
+    by_id = {r["id"]: r for r in obs["results"]}
+    assert set(by_id) >= {"mvn_verify", "class_majors", "spring_boot_floor"}
+    assert all(by_id[k]["ok"] for k in ("mvn_verify", "class_majors", "spring_boot_floor"))
 
 
 def test_truncated_shell_log_equals_full_stdout(tmp_path: Path) -> None:
@@ -216,14 +248,14 @@ def test_sticky_failure_survives_clear_and_compact(tmp_path: Path) -> None:
     )
     assert persisted["last_failure_signature"]["module"] == "oauth2-with-jira"
 
-    last_stop = {"passed": False, "verifiers": [], "open_error_tasks": []}
+    last_gate = {"passed": False, "verifiers": [], "open_error_tasks": []}
     sticky = sticky_user_payload(
-        handover, task_state, last_stop_eval=last_stop
+        handover, task_state, last_quality_gate=last_gate
     )
     snap = json.loads(sticky.split("\n", 1)[1])
     assert snap["last_failure_signature"] == task_state["last_failure_signature"]
     assert snap["observed_class_majors"] == [52, 61]
-    assert snap["last_stop_eval"] == last_stop
+    assert snap["last_quality_gate"] == last_gate
     assert any(
         t.get("check_id") == "spring_boot_major" for t in snap["open_error_tasks"]
     )
@@ -245,7 +277,7 @@ def test_sticky_failure_survives_clear_and_compact(tmp_path: Path) -> None:
             messages,
             handover=handover,
             task_state=task_state,
-            last_stop_eval=None,
+            last_quality_gate=None,
             mutating_turn_indices=mutating,
         )
     finally:
@@ -321,7 +353,7 @@ def test_verifier_direct_enrichment_on_mvn_verify(tmp_path: Path) -> None:
     def runner(command: str, cwd: Path, timeout: int) -> tuple[int, str, str]:
         return 1, MAVEN_COMPILE_FIXTURE, ""
 
-    result = run_one_verifier(
+    result = run_goal_check(
         verifier, workspace=paths.workspace, shell_runner=runner
     )
     assert result["ok"] is False

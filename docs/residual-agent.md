@@ -3,6 +3,9 @@
 The deterministic pipeline stops at per-repo `handover.json` (schema **v3**).
 `migbench-agent` is a separate thin coding loop that consumes that handover.
 
+**Package map / layering:** [`agent-architecture.md`](agent-architecture.md)
+(audit: `.harness/audits/audit-architecture-20260805T115053Z.json`).
+
 ## Flow
 
 ```text
@@ -81,10 +84,20 @@ If the LLM listens on the host, set `MIGBENCH_PODMAN_HOST_NET=1` or point
 
 ## Inner stop
 
-The agent's stop-eval / quality gate (`mvn_verify`, exclusive `class_majors`,
+The agent's quality gate (`mvn_verify`, exclusive `class_majors`,
 optional `spring_boot_floor`, residual error tasks) is an **internal** harness
 gate. It is **not** the published Amazon / MigrationBench Class C maximal judge;
 `agent_status=passed` must not be treated as Amazon success.
+
+Lifecycle enforcement lives in `migbench_agent.hooks`, named by fire moment:
+`post_tool`, `on_tool_streak`, `on_yield` — deterministic harness hooks, not
+prompt soft-rules. Yield completion predicates live in
+`migbench_agent.policy.yield_completion`. Single-check I/O lives in
+`migbench_agent.tools.goal_checks`. Context assemble
+(prepare/clear/sticky/compact) lives in `migbench_agent.context` (hygiene, not
+a hook); knobs in `migbench_agent.config` / `budget`; LLM copy in
+`migbench_agent.messages`. Task open/done queries live on
+`migbench_agent.artifacts.task_state`.
 
 Pass only when **all** hold:
 
@@ -93,30 +106,49 @@ Pass only when **all** hold:
 3. `goal.stop.require_all_verifiers` and `goal.stop.require_all_error_tasks_done`
 
 Verifiers include `mvn_verify`, `class_majors`, and (when Spring is detected)
-`spring_boot_floor` (Boot major ≥ 3).
+`spring_boot_floor` (Boot major ≥ 3). The model can run the same checks via
+named tools (`mvn_verify`, `check_class_majors`, `check_spring_boot_floor`,
+`run_goal_verifiers`); the authoritative pass/fail on yield is still policy.
 
 ## Budget
 
 From handover: `max_turns: 80`,
-`escalate_after_consecutive_failed_stop_evals: 3`,
+`escalate_after_consecutive_failed_quality_gates: 3`,
 `yield_starvation_warn_after: 8`,
 `yield_starvation_force_after: 12`.
 
 **F1 yield-starvation ladder:** after N consecutive tool-only turns the harness
-injects a warn (does not stop), then forces a stop-eval; repeated failed
-post-edit stop-evals still escalate. Env overrides:
+injects a warn (does not stop), then forces a quality-gate check; repeated
+failed post-edit quality gates still escalate. Env overrides:
 `MIGBENCH_AGENT_YIELD_WARN_AFTER`, `MIGBENCH_AGENT_YIELD_FORCE_AFTER`.
+
+## Agent runtime vs residual graph
+
+Do not confuse on-disk names:
+
+| Artifact | Owner | Role |
+|---|---|---|
+| `stages/residual/result.json` (`residual_graph`) | pipeline (`migbench_pipeline.residual`) | Real migration DAG / remaining work units from ledger+observer |
+| `handover.json` `tasks[]` | pipeline handover | Task list derived from residual nodes (priorities, `depends_on`) |
+| `agent/task_state.json` | agent (`artifacts.task_state`) | Slim projection of handover tasks: open/done, `must_clear`, `depends_on`, sticky HS (`last_failure_signature`, `observed_class_majors`) |
+
+The agent never loads `residual_graph` into its loop; it reconciles the slim `task_state` against quality-gate verifiers.
 
 ## Artifacts
 
 Under `runs/<run>/<instance>/agent/`:
 
-- `trace.jsonl` — full ReAct timeline (llm_request/response, tool_start/end, tokens, stop_eval)
+- `trace.jsonl` — full ReAct timeline (llm_request/response, tool_start/end, tokens, quality_gate)
 - `llm_turns/turn-NNN-request.json` / `turn-NNN-response.json` — full LLM I/O
 - `llm_turns/turn-NNN-tool-*.json` — full tool observations
-- `task_state.json`
+- `task_state.json` — agent residual task runtime (not the pipeline residual graph)
 - `result.json` (includes `token_totals`)
 - `tool_logs/` (full command output when truncated in context)
+
+Session tracing is implemented in `migbench_agent.observability` (`AgentTrace`
+facade; still re-exported from `migbench_agent.artifacts`). On-disk paths and
+event shapes are unchanged. This is agent session tracing — not pipeline
+residual/ledger observability.
 
 Live console (stderr): `[agent t=N] LLM → …` / `LLM ← tokens=…` / `TOOL ▶/◀ …`.
 Use `--verbose` / `--no-verbose`.

@@ -119,7 +119,7 @@ def test_handover_has_tasks_from_workspace_tests(
         "require_all_error_tasks_done": True,
     }
     assert doc["budget"]["max_turns"] == 80
-    assert doc["budget"]["escalate_after_consecutive_failed_stop_evals"] == 3
+    assert doc["budget"]["escalate_after_consecutive_failed_quality_gates"] == 3
     assert doc["goal"]["verifiers"][0]["command"] == "mvn clean verify"
     assert doc["goal"]["verifiers"][1]["expect"]["class_majors"] == [61]
     assert not any(v["id"] == "spring_boot_floor" for v in doc["goal"]["verifiers"])
@@ -374,7 +374,7 @@ def test_handover_priorities_dep_reactor() -> None:
 
 
 def test_init_task_state_must_clear_error_residuals() -> None:
-    from migbench_agent.artifacts.state import init_task_state
+    from migbench_agent.artifacts.task_state import init_task_state
 
     state = init_task_state(
         {

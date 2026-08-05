@@ -73,17 +73,43 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "run_verifier",
-            "description": "Run one or all goal.verifiers.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "id": {
-                        "type": "string",
-                        "description": "Verifier id, or omit/all for all",
-                    }
-                },
-            },
+            "name": "mvn_verify",
+            "description": (
+                "Run the handover mvn_verify check (usually mvn clean verify). "
+                "Use mid-loop to probe before yielding."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_class_majors",
+            "description": (
+                "Run the handover class_majors check (exclusive bytecode majors)."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_spring_boot_floor",
+            "description": (
+                "Run the handover spring_boot_floor check (Boot major >= 3)."
+            ),
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_goal_verifiers",
+            "description": (
+                "Run every goal.verifiers check (mvn_verify, class_majors, "
+                "spring_boot_floor). Mid-loop probe of the full yield suite."
+            ),
+            "parameters": {"type": "object", "properties": {}},
         },
     },
     {

@@ -66,10 +66,10 @@ Accuracy **of the migration task** = `pass_at_1`. Do not call agent `status=pass
 | `tool_calls` | count of tool invocations | `token_totals.tool_calls` / `tool_end` events |
 | `tool_ok` / `tool_fail` | tool_end with `ok=true/false` | `trace.jsonl` |
 | `tool_fail_rate` | tool_fail / tool_calls | derived |
-| `tool_calls_by_name` | counts per tool (`shell`, `edit_file`, `run_verifier`, …) | `trace.jsonl` `name` |
+| `tool_calls_by_name` | counts per tool (`shell`, `edit_file`, `mvn_verify`, `check_*`, …) | `trace.jsonl` `name` |
 | `tool_latency_ms_sum` / `mean` | from `tool_end.latency_ms` | `trace.jsonl` |
 | `tools_per_turn` | tool_calls / turns | derived |
-| `verifier_runs` / `verifier_fail` | `run_verifier` calls and failures | trace + `result.verifiers` |
+| `verifier_runs` / `verifier_fail` | goal-check tool calls (`mvn_verify`, `check_*`, `run_goal_verifiers`) and failures | trace + `result.verifiers` |
 
 ### E — Time / trajectory
 
