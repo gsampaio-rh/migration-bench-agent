@@ -9,7 +9,8 @@ Java-compile escalate grace: the first quality gate that surfaces a Java compile
 
 ### Scoreboard
 - Motivated by cloudiator canary (v1.1.7): steer correct on final QG but session ended same turn
-- Re-canary `…-v1.1.8-devstral-cloudiator-canary`: agent passed@36 + Amazon maximal Docker **1/1** (full n=15 pending)
+- Re-canary `…-v1.1.8-devstral-cloudiator-canary`: agent passed@36 + Amazon maximal Docker **1/1**
+- Remasure `…-v1.1.8-devstral-floors15-gate` Amazon Docker **9/15** (pass@1=0.60) — flat vs v1.1.6; recovered `cloudiator`, lost `oauth2` (wrong Spring Security symbol thrash)
 
 ## 1.1.7 — 2026-08-05
 

@@ -8,8 +8,9 @@ Amazon / `final_eval` **nunca** no loop do agent.
 **Release atual:** **v1.1.8** (`pyproject.toml` / `CHANGELOG.md`) — compile-steer + java-compile escalate grace.  
 **Best Amazon (optional compare):** `runs/20260804T224654Z-v1.1.2-devstral-floors15` = **10/15** Docker.  
 **Last full gate (primary compare):** `runs/20260805T121600Z-v1.1.4-devstral-floors15-gate` = **8/15** Docker.  
-**Latest remasure:** `runs/20260805T153200Z-v1.1.6-devstral-floors15-gate` = **9/15** Docker (+1 vs 1.1.4 arteam; −1 vs 1.1.2 cloudiator).  
-**Canary:** `…-v1.1.8-devstral-cloudiator-canary` Amazon maximal Docker **1/1** (recovered cloudiator; full n=15 pending).  
+**Latest remasure:** `runs/20260805T174735Z-v1.1.8-devstral-floors15-gate` = **9/15** Docker (flat vs v1.1.6: +cloudiator −oauth2).  
+**Prior gate:** `runs/20260805T153200Z-v1.1.6-devstral-floors15-gate` = **9/15**; `…-v1.1.4-…` = **8/15**.  
+**Canary:** `…-v1.1.8-devstral-cloudiator-canary` Amazon maximal Docker **1/1** (confirmed on n=15).  
 **Scoreboard:** Amazon maximal `Success` only; `agent_status` = harness stop telemetry. Board: `compare-all-runs.html`.
 
 ---
@@ -27,7 +28,8 @@ Amazon / `final_eval` **nunca** no loop do agent.
 
   | Instance | Bloqueio | Próximo ataque |
   |---|---|---|
-  | `cloudiator__visor` | Guava `IperfSensor` / POM thrash | **v1.1.8 canary Amazon True** (grace+steer); confirm on n=15 |
+  | `cloudiator__visor` | Guava `IperfSensor` / POM thrash | **Recovered on n=15** (grace+steer; Amazon True) |
+  | `BjoernKW__oauth2-with-jira` | Spring Security OAuth API | **Lost on n=15** vs 1.1.6 — wrong `AuthenticationMethod` vs `ClientAuthenticationMethod.CLIENT_SECRET_BASIC` |
   | `dhutchison__sonar-alloweddependencies-plugin` | `sonar-plugin-api:9.9…` fora do Central | pin floor Central / repo SonarSource |
   | `orctom__laputa` | rewrite fail + Surefire/Jacoco fork crash | plugin floors (jacoco/surefire) + SLF4J + reactor |
   | `mjeanroy__springmvc-mustache` | jakarta/javax inconsistente + JSP missing | Spring 6 / jakarta.servlet.jsp + reactor |
