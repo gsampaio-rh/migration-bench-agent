@@ -4,11 +4,25 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import urllib.error
 import urllib.request
 from typing import Any
 
 from migbench_agent.llm.port import ProviderResult, ToolCall
+
+# Vertex Claude keeps its own default (180); this module owns openai_compatible only.
+_DEFAULT_REQUEST_TIMEOUT_SEC = 300.0
+_DEFAULT_MAX_ATTEMPTS = 3
+
+
+def _is_transport_timeout(exc: BaseException) -> bool:
+    if isinstance(exc, TimeoutError):
+        return True
+    if isinstance(exc, urllib.error.URLError):
+        reason = getattr(exc, "reason", None)
+        return isinstance(reason, TimeoutError)
+    return False
 
 
 class OpenAICompatibleProvider:
@@ -20,6 +34,7 @@ class OpenAICompatibleProvider:
         model: str | None = None,
         temperature: float | None = None,
         request_timeout: float | None = None,
+        max_attempts: int | None = None,
     ) -> None:
         self.base_url = (
             base_url or os.environ.get("MIGBENCH_AGENT_BASE_URL") or ""
@@ -38,8 +53,19 @@ class OpenAICompatibleProvider:
         if request_timeout is not None:
             self.request_timeout = request_timeout
         else:
-            raw_to = os.environ.get("MIGBENCH_AGENT_REQUEST_TIMEOUT", "180")
+            raw_to = os.environ.get(
+                "MIGBENCH_AGENT_REQUEST_TIMEOUT",
+                str(int(_DEFAULT_REQUEST_TIMEOUT_SEC)),
+            )
             self.request_timeout = float(raw_to)
+        if max_attempts is not None:
+            self.max_attempts = max(1, int(max_attempts))
+        else:
+            raw_attempts = os.environ.get(
+                "MIGBENCH_AGENT_REQUEST_MAX_ATTEMPTS",
+                str(_DEFAULT_MAX_ATTEMPTS),
+            )
+            self.max_attempts = max(1, int(raw_attempts))
         if not self.base_url:
             raise ValueError(
                 "MIGBENCH_AGENT_BASE_URL is required for live provider"
@@ -61,24 +87,40 @@ class OpenAICompatibleProvider:
             "temperature": self.temperature,
         }
         data = json.dumps(body).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=data,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}",
-            },
-            method="POST",
+        last_timeout: BaseException | None = None
+        for attempt in range(1, self.max_attempts + 1):
+            req = urllib.request.Request(
+                url,
+                data=data,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {self.api_key}",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(
+                    req, timeout=self.request_timeout
+                ) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                return self._parse_payload(payload)
+            except urllib.error.HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="replace")
+                raise RuntimeError(f"LLM HTTP {exc.code}: {detail}") from exc
+            except Exception as exc:
+                if not _is_transport_timeout(exc):
+                    raise
+                last_timeout = exc
+                if attempt >= self.max_attempts:
+                    break
+                # Tiny backoff; keep tests fast (sub-second total).
+                time.sleep(min(0.05 * attempt, 0.2))
+        raise TimeoutError(
+            f"LLM request timed out after {self.max_attempts} attempts "
+            f"(timeout={self.request_timeout}s): {last_timeout!r}"
         )
-        try:
-            with urllib.request.urlopen(
-                req, timeout=self.request_timeout
-            ) as resp:
-                payload = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"LLM HTTP {exc.code}: {detail}") from exc
 
+    def _parse_payload(self, payload: dict[str, Any]) -> ProviderResult:
         choice = (payload.get("choices") or [{}])[0]
         message = choice.get("message") or {}
         tool_calls: list[ToolCall] = []

@@ -13,6 +13,7 @@ from migbench_agent.policy.verifiers import (
     run_all_verifiers,
     run_one_verifier,
 )
+from migbench_agent.policy.maven_signals import enrich_failure_observation
 from migbench_agent.tools.schemas import READ_WINDOW
 from migbench_agent.tools.shell_policy import command_denied
 from migbench_agent.workspace.paths import AgentPaths, ensure_under_workspace
@@ -210,7 +211,7 @@ class ToolExecutor:
         stderr_tail, stderr_trunc, stderr_log = self._tail_and_maybe_log(
             stderr, "stderr"
         )
-        return {
+        result: dict[str, Any] = {
             "ok": code == 0,
             "exit_code": code,
             "stdout_tail": stdout_tail,
@@ -218,6 +219,11 @@ class ToolExecutor:
             "truncated": stdout_trunc or stderr_trunc,
             "log_path": stdout_log or stderr_log,
         }
+        if code != 0:
+            result = enrich_failure_observation(
+                result, stdout=stdout, stderr=stderr, exit_code=code
+            )
+        return result
 
     def _run_verifier(self, args: dict[str, Any]) -> dict[str, Any]:
         vid = args.get("id")
@@ -229,7 +235,13 @@ class ToolExecutor:
                 majors_override=self.majors_override,
                 mvn_exit_override=self.mvn_exit_override,
             )
-            return {"ok": all(r.get("ok") for r in results), "results": results}
+            enriched = [
+                self._enrich_verifier_result(r) for r in results
+            ]
+            return {
+                "ok": all(r.get("ok") for r in enriched),
+                "results": enriched,
+            }
         verifiers = (self.handover.get("goal") or {}).get("verifiers") or []
         match = next((v for v in verifiers if v.get("id") == vid), None)
         if match is None:
@@ -241,7 +253,23 @@ class ToolExecutor:
             majors_override=self.majors_override,
             mvn_exit_override=self.mvn_exit_override,
         )
+        result = self._enrich_verifier_result(result)
         return {"ok": bool(result.get("ok")), "result": result}
+
+    def _enrich_verifier_result(self, result: dict[str, Any]) -> dict[str, Any]:
+        if result.get("ok"):
+            return result
+        if result.get("id") != "mvn_verify":
+            return result
+        stdout = str(result.get("stdout_tail") or "")
+        stderr = str(result.get("stderr_tail") or "")
+        # Prefer full logs when tails came from a truncated run via shell_runner
+        # that only returned short text — still parse what we have.
+        exit_code = result.get("exit_code")
+        code = int(exit_code) if isinstance(exit_code, int) else None
+        return enrich_failure_observation(
+            result, stdout=stdout, stderr=stderr, exit_code=code
+        )
 
     def _inspect_pom(self) -> dict[str, Any]:
         pom = self.paths.workspace / "pom.xml"

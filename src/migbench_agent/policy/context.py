@@ -1,4 +1,8 @@
-"""Assemble / clear LLM message context (high-signal working set)."""
+"""Assemble / clear LLM message context (high-signal working set).
+
+LLM-facing wording lives in migbench_agent.messages; this module orchestrates
+prepare / clear / compact / sticky refresh.
+"""
 
 from __future__ import annotations
 
@@ -6,10 +10,28 @@ import json
 import os
 from typing import Any
 
-from migbench_agent.policy.stop import open_error_tasks
+from migbench_agent.messages import (
+    cleared_tool_result_placeholder,
+    compact_sticky_suffix,
+    initial_user_framing_content,
+    sticky_user_payload,
+    system_instructions,
+)
 
 DEFAULT_CONTEXT_CHARS = 120_000
 CLEAR_AFTER_MUTATING_TURNS = 3
+
+# Re-export copy builders for backward-compatible imports.
+__all__ = [
+    "CLEAR_AFTER_MUTATING_TURNS",
+    "DEFAULT_CONTEXT_CHARS",
+    "build_initial_messages",
+    "context_char_budget",
+    "estimate_chars",
+    "prepare_messages_for_model",
+    "sticky_user_payload",
+    "system_instructions",
+]
 
 
 def context_char_budget() -> int:
@@ -23,57 +45,6 @@ def estimate_chars(messages: list[dict[str, Any]]) -> int:
     return len(json.dumps(messages, ensure_ascii=False))
 
 
-def system_instructions(handover: dict[str, Any]) -> str:
-    constraints = handover.get("constraints") or []
-    constraint_block = "\n".join(f"- {c}" for c in constraints)
-    return (
-        "You are a coding agent completing a Java 17 migration for one repository.\n"
-        "Use tools to inspect, edit, and probe the workspace.\n"
-        "Repair loop: after edit_file, call shell and/or run_verifier before concluding.\n"
-        "Treat non-zero exits and verifier failures as feedback to fix, not as final "
-        "MigrationBench scoring.\n"
-        "Do not invoke OpenRewrite. Do not run external MigrationBench eval/scorers.\n"
-        "Prefer inspect_pom and windowed read_file over dumping large files.\n"
-        "Prefer targeted mvn commands until near completion.\n"
-        "Done only when the harness stop-eval passes (all verifiers + error tasks).\n"
-        f"Constraints:\n{constraint_block}\n"
-    )
-
-
-def sticky_user_payload(
-    handover: dict[str, Any],
-    task_state: dict[str, Any],
-    *,
-    last_stop_eval: dict[str, Any] | None = None,
-) -> str:
-    ready = [
-        {"id": t.get("id"), "check_id": t.get("check_id"), "title": t.get("title")}
-        for t in open_error_tasks(task_state)
-    ]
-    snapshot = {
-        "goal": handover.get("goal"),
-        "budget": handover.get("budget"),
-        "constraints": handover.get("constraints"),
-        "blocking_facts": (handover.get("context") or {}).get("blocking_facts"),
-        "artifacts_pointers": handover.get("artifacts"),
-        "open_error_tasks": ready,
-        "task_state": [
-            {
-                "id": t.get("id"),
-                "check_id": t.get("check_id"),
-                "status": t.get("status"),
-                "must_clear": t.get("must_clear"),
-            }
-            for t in task_state.get("tasks") or []
-        ],
-        "last_stop_eval": last_stop_eval,
-    }
-    return (
-        "Handover working set (artifacts are pointers only; use tools to JIT-read):\n"
-        + json.dumps(snapshot, indent=2, sort_keys=True)
-    )
-
-
 def build_initial_messages(
     handover: dict[str, Any], task_state: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -81,9 +52,7 @@ def build_initial_messages(
         {"role": "system", "content": system_instructions(handover)},
         {
             "role": "user",
-            "content": sticky_user_payload(handover, task_state)
-            + "\n\nFull handover JSON:\n"
-            + json.dumps(handover, indent=2, sort_keys=True),
+            "content": initial_user_framing_content(handover, task_state),
         },
     ]
 
@@ -99,6 +68,12 @@ def prepare_messages_for_model(
     """Return a copy with cleared old tool results and sticky re-inject if needed."""
     prepared = [dict(m) for m in messages]
     prepared = _clear_old_tool_results(prepared, mutating_turn_indices)
+    prepared = _refresh_sticky(
+        prepared,
+        handover=handover,
+        task_state=task_state,
+        last_stop_eval=last_stop_eval,
+    )
     if estimate_chars(prepared) > context_char_budget():
         prepared = _aggressive_compact(
             prepared,
@@ -107,6 +82,32 @@ def prepare_messages_for_model(
             last_stop_eval=last_stop_eval,
         )
     return prepared
+
+
+def _refresh_sticky(
+    messages: list[dict[str, Any]],
+    *,
+    handover: dict[str, Any],
+    task_state: dict[str, Any],
+    last_stop_eval: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Re-inject sticky working set after the system message so signatures survive clear."""
+    sticky_content = sticky_user_payload(
+        handover, task_state, last_stop_eval=last_stop_eval
+    )
+    sticky_msg = {"role": "user", "content": sticky_content, "_sticky": True}
+    out: list[dict[str, Any]] = []
+    inserted = False
+    for msg in messages:
+        if msg.get("_sticky"):
+            continue  # drop prior sticky refresh copies
+        out.append(msg)
+        if not inserted and msg.get("role") == "system":
+            out.append(sticky_msg)
+            inserted = True
+    if not inserted:
+        out.insert(0, sticky_msg)
+    return out
 
 
 def _clear_old_tool_results(
@@ -119,14 +120,11 @@ def _clear_old_tool_results(
     for msg in messages:
         role = msg.get("role")
         if role == "tool":
-            # Clear tool msgs from turns before the recent mutating window.
             meta_turn = msg.get("_turn")
             if isinstance(meta_turn, int) and meta_turn < keep_after:
                 cleared = dict(msg)
                 name = cleared.get("name") or "tool"
-                cleared["content"] = (
-                    f"[cleared tool_result name={name}; see agent/tool_logs/]"
-                )
+                cleared["content"] = cleared_tool_result_placeholder(str(name))
                 out.append(cleared)
                 continue
         out.append(msg)
@@ -150,6 +148,6 @@ def _aggressive_compact(
         "content": sticky_user_payload(
             handover, task_state, last_stop_eval=last_stop_eval
         )
-        + "\n(Context compacted; re-read files via tools as needed.)",
+        + compact_sticky_suffix(),
     }
     return [system, sticky, *recent]

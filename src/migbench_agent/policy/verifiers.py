@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable
 
+from migbench_agent.policy.maven_signals import enrich_failure_observation
 from migbench_pipeline.util.pom_inspect import (
     class_majors,
     read_spring_boot_version,
@@ -59,13 +60,18 @@ def run_one_verifier(
                 str(command), workspace, mvn_timeout_sec()
             )
         ok = exit_code == int(expect.get("exit_code", 0))
-        return {
+        result: dict[str, Any] = {
             "id": vid,
             "ok": ok,
             "exit_code": exit_code,
             "stdout_tail": _tail_lines(stdout, 40),
             "stderr_tail": _tail_lines(stderr, 40),
         }
+        if not ok:
+            result = enrich_failure_observation(
+                result, stdout=stdout, stderr=stderr, exit_code=exit_code
+            )
+        return result
 
     if vid == "class_majors":
         majors = (

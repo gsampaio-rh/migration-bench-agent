@@ -228,6 +228,42 @@ def test_edit_file_missing_path_returns_tool_error(tmp_path: Path) -> None:
     assert "cannot edit" in out["error"]
 
 
+class _TimeoutProvider:
+    """Provider that raises TimeoutError on first complete (after retries exhausted)."""
+
+    model = "timeout-fake"
+
+    def complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]):
+        raise TimeoutError(
+            "LLM request timed out after 3 attempts (timeout=300.0s)"
+        )
+
+
+def test_provider_timeout_writes_result_json(tmp_path: Path) -> None:
+    handover, paths = _layout(tmp_path, boot="2.1.3.RELEASE")
+    result = run_agent(
+        handover=handover,
+        paths=paths,
+        provider=_TimeoutProvider(),  # type: ignore[arg-type]
+        majors_override=[61],
+        mvn_exit_override=0,
+        shell_runner=lambda c, cwd, t: (0, "ok", ""),
+    )
+    assert result["status"] == "provider_timeout"
+    assert result.get("reason")
+    written = json.loads(
+        (paths.agent_dir / "result.json").read_text(encoding="utf-8")
+    )
+    assert written["status"] == "provider_timeout"
+    trace_lines = (
+        paths.agent_dir / "trace.jsonl"
+    ).read_text(encoding="utf-8").strip().splitlines()
+    assert trace_lines
+    last = json.loads(trace_lines[-1])
+    assert last.get("type") == "session_end"
+    assert last.get("result_status") == "provider_timeout"
+
+
 def test_fake_repair_passes(tmp_path: Path) -> None:
     handover, paths = _layout(tmp_path, boot="2.1.3.RELEASE")
     result = run_agent(

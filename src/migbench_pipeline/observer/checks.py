@@ -13,6 +13,7 @@ from migbench_pipeline.run_layout import (
     rewrite_diff_rel,
     workspace_dir,
 )
+from migbench_pipeline.util.dependency_floors import find_dependency_floor_gaps
 from migbench_pipeline.util.pom_inspect import (
     class_majors,
     looks_like_spring_pom_text,
@@ -258,6 +259,68 @@ class SpringUpgradeNoopCheck:
         return []
 
 
+class DepVersionGapCheck:
+    """Read-only: GAVs still below vendored dependency floors."""
+
+    check_id = "dep_version_gap"
+
+    def run(
+        self, workspace_path: Path, *, instance_id: str
+    ) -> list[dict[str, Any]]:
+        gaps = find_dependency_floor_gaps(workspace_path)
+        if not gaps:
+            return []
+        findings: list[dict[str, Any]] = []
+        for gap in gaps:
+            gav = gap["gav"]
+            observed = gap["from_version"]
+            floor = gap["to_version"]
+            findings.append(
+                {
+                    "check_id": self.check_id,
+                    "severity": "error",
+                    "message": (
+                        f"dependency {gav} version {observed} below floor {floor}"
+                    ),
+                    "evidence_path": f"{instance_id}/workspace/pom.xml",
+                }
+            )
+        return findings
+
+
+class ReactorSiblingResolveCheck:
+    """Multi-module reactor install hygiene failure → residual for agent."""
+
+    check_id = "reactor_sibling_resolve"
+
+    def __init__(self, run_dir: Path) -> None:
+        self._run_dir = run_dir.resolve()
+
+    def run(
+        self, workspace_path: Path, *, instance_id: str
+    ) -> list[dict[str, Any]]:
+        rewrite = read_repo_json(self._run_dir, instance_id, REWRITE_NAME)
+        if rewrite is None:
+            return []
+        hygiene = rewrite.get("reactor_hygiene")
+        if not isinstance(hygiene, dict):
+            return []
+        if hygiene.get("multi_module") is True and hygiene.get("ok") is False:
+            err = hygiene.get("error") or "reactor install failed"
+            return [
+                {
+                    "check_id": self.check_id,
+                    "severity": "error",
+                    "message": (
+                        "multi-module reactor sibling resolve failed: "
+                        f"{str(err)[:200]}"
+                    ),
+                    "evidence_path": f"{instance_id}/{REWRITE_NAME}",
+                }
+            ]
+        return []
+
+
 class BaselineTestsCheck:
     check_id = "baseline_tests"
 
@@ -437,6 +500,8 @@ def default_checks(run_dir: Path) -> list[Any]:
         WorkspacePresentCheck(),
         RewriteDiffPresentCheck(run_dir),
         Java17BytecodeCheck(run_dir),
+        DepVersionGapCheck(),
+        ReactorSiblingResolveCheck(run_dir),
         SpringBootMajorCheck(run_dir),
         SpringUpgradeNoopCheck(run_dir),
         BaselineTestsCheck(run_dir),

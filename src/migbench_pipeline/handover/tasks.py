@@ -18,6 +18,9 @@ _CHECK_PRIORITY = {
     "regression_vs_baseline": 11,
     "baseline_tests": 15,
     "spring_boot_major": 20,
+    # Dep floors / reactor hygiene before bytecode polish.
+    "dep_version_gap": 22,
+    "reactor_sibling_resolve": 24,
     "java17_bytecode": 30,
     "spring_upgrade_noop": 40,
 }
@@ -199,6 +202,8 @@ def agent_budget() -> dict[str, int]:
     return {
         "max_turns": 80,
         "escalate_after_consecutive_failed_stop_evals": 3,
+        "yield_starvation_warn_after": 8,
+        "yield_starvation_force_after": 12,
     }
 
 

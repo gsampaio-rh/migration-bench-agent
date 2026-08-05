@@ -67,6 +67,46 @@ def test_residual_nodes_from_warnings(fixtures_dir: Path, runs_root: Path) -> No
     assert all(n["instance_id"] == "known-alpha" for n in graph["nodes"])
 
 
+def test_static_gap_dep_and_reactor(tmp_path: Path) -> None:
+    run_dir = tmp_path / "rs-static-gap"
+    pkg = run_dir / "known-alpha"
+    (pkg / "src" / "workspace").mkdir(parents=True)
+    (pkg / "stages" / "ledger").mkdir(parents=True)
+    (pkg / "stages" / "ledger" / "result.json").write_text(
+        json.dumps(
+            {
+                "instance_id": "known-alpha",
+                "workspace_path": str(pkg / "src" / "workspace"),
+                "status": "ok",
+                "findings": [
+                    {
+                        "check_id": "dep_version_gap",
+                        "severity": "error",
+                        "message": "dependency com.h2database:h2 version 1.4.200 below floor 2.3.232",
+                        "evidence_path": "known-alpha/workspace/pom.xml",
+                    },
+                    {
+                        "check_id": "reactor_sibling_resolve",
+                        "severity": "error",
+                        "message": "multi-module reactor sibling resolve failed",
+                        "evidence_path": "known-alpha/rewrite.json",
+                    },
+                ],
+                "error": None,
+                "passed": False,
+                "evidence": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    graph = residual_run(run_dir)["graphs"][0]
+    by_check = {n["check_id"]: n for n in graph["nodes"]}
+    assert by_check["dep_version_gap"]["kind"] == "static_gap"
+    assert by_check["dep_version_gap"]["severity"] == "error"
+    assert by_check["reactor_sibling_resolve"]["kind"] == "static_gap"
+    assert by_check["reactor_sibling_resolve"]["severity"] == "error"
+
+
 def test_residual_process_failure_before_findings(tmp_path: Path) -> None:
     run_dir = tmp_path / "rs-fail"
     pkg = run_dir / "x"

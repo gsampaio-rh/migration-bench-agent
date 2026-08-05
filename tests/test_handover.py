@@ -60,7 +60,9 @@ def test_handover_has_tasks_from_workspace_tests(
         run_id="ho-1",
     )
     run_dir = runs_root / "ho-1"
-    rewrite_run(run_dir, runner=TelemetryStub())
+    from migbench_pipeline.rewrite.hygiene import NoOpPostRewriteHygiene
+
+    rewrite_run(run_dir, runner=TelemetryStub(), hygiene=NoOpPostRewriteHygiene())
     write_repo_json(
         run_dir,
         "known-alpha",
@@ -332,3 +334,73 @@ def test_handover_spring_residual_writes_verifiers_and_dedup(
     assert any("majors" in f for f in facts)
     assert any("Spring Boot" in f for f in facts)
     assert any("java props" in f for f in facts)
+
+
+def test_handover_priorities_dep_reactor() -> None:
+    from migbench_pipeline.handover import tasks as handover_tasks
+
+    assert isinstance(handover_tasks._CHECK_PRIORITY["dep_version_gap"], int)
+    assert isinstance(handover_tasks._CHECK_PRIORITY["reactor_sibling_resolve"], int)
+    residual = {
+        "nodes": [
+            {
+                "id": "x:static_gap:dep_version_gap:0",
+                "kind": "static_gap",
+                "check_id": "dep_version_gap",
+                "severity": "error",
+                "message": "dep gap",
+                "evidence_path": None,
+            },
+            {
+                "id": "x:static_gap:reactor_sibling_resolve:1",
+                "kind": "static_gap",
+                "check_id": "reactor_sibling_resolve",
+                "severity": "error",
+                "message": "reactor",
+                "evidence_path": None,
+            },
+        ]
+    }
+    out = handover_tasks.tasks_from_residual(residual)
+    by_check = {t["check_id"]: t for t in out}
+    assert (
+        by_check["dep_version_gap"]["priority"]
+        == handover_tasks._CHECK_PRIORITY["dep_version_gap"]
+    )
+    assert (
+        by_check["reactor_sibling_resolve"]["priority"]
+        == handover_tasks._CHECK_PRIORITY["reactor_sibling_resolve"]
+    )
+
+
+def test_init_task_state_must_clear_error_residuals() -> None:
+    from migbench_agent.artifacts.state import init_task_state
+
+    state = init_task_state(
+        {
+            "tasks": [
+                {
+                    "id": "t1",
+                    "check_id": "dep_version_gap",
+                    "severity": "error",
+                    "kind": "static_gap",
+                },
+                {
+                    "id": "t2",
+                    "check_id": "reactor_sibling_resolve",
+                    "severity": "error",
+                    "kind": "static_gap",
+                },
+                {
+                    "id": "t3",
+                    "check_id": "dep_version_gap",
+                    "severity": "warning",
+                    "kind": "static_gap",
+                },
+            ]
+        }
+    )
+    by_id = {t["id"]: t for t in state["tasks"]}
+    assert by_id["t1"]["must_clear"] is True
+    assert by_id["t2"]["must_clear"] is True
+    assert by_id["t3"]["must_clear"] is False

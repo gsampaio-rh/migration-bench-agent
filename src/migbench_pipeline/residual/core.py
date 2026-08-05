@@ -26,6 +26,8 @@ _STATIC_GAP_CHECKS = frozenset(
         "java17_bytecode",
         "spring_boot_major",
         "spring_upgrade_noop",
+        "dep_version_gap",
+        "reactor_sibling_resolve",
     }
 )
 _TEST_FAILURE_CHECKS = frozenset(

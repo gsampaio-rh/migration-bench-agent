@@ -9,6 +9,7 @@ from pathlib import Path
 from migbench_pipeline.rewrite.adapters.maven_openrewrite import MavenOpenRewriteRunner
 from migbench_pipeline.rewrite.core import DEFAULT_RECIPE_ID, rewrite_run
 from migbench_pipeline.rewrite.errors import RewriteError
+from migbench_pipeline.rewrite.hygiene import PostRewriteHygiene
 from migbench_pipeline.rewrite.runner import RewriteRunner
 
 
@@ -43,6 +44,7 @@ def main(
     argv: list[str] | None = None,
     *,
     runner: RewriteRunner | None = None,
+    hygiene: PostRewriteHygiene | None = None,
 ) -> int:
     """CLI entry. ``runner`` is injectable for offline tests; production uses Maven."""
     parser = build_parser()
@@ -57,6 +59,7 @@ def main(
             run_dir,
             recipe_id=args.recipe,
             runner=active_runner,
+            hygiene=hygiene,
             instance_ids=args.instance_ids,
         )
     except RewriteError as exc:

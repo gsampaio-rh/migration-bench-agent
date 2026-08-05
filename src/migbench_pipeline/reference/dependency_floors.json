@@ -1,0 +1,18 @@
+{
+  "provenance": {
+    "source": "Amazon MigrationBench dependency_version.json (subset)",
+    "subset_note": "Vendored floor versions for pipeline POM bumps only. Not an Amazon/final_eval judge. Update this file by hand when Amazon dependency_version floors change."
+  },
+  "floors": {
+    "com.h2database:h2": "2.3.232",
+    "org.apache.poi:poi": "5.3.0",
+    "org.mockito:mockito-core": "5.13.0",
+    "org.sonarsource.sonarqube:sonar-plugin-api": "9.4.0.54424",
+    "org.slf4j:slf4j-api": "2.0.16",
+    "org.slf4j:slf4j-simple": "2.0.16",
+    "org.jetbrains:annotations": "24.1.0",
+    "org.springframework:spring-context": "6.1.13",
+    "org.springframework:spring-web": "6.1.13",
+    "org.springframework:spring-webmvc": "6.1.13"
+  }
+}

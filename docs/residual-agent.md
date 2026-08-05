@@ -81,6 +81,11 @@ If the LLM listens on the host, set `MIGBENCH_PODMAN_HOST_NET=1` or point
 
 ## Inner stop
 
+The agent's stop-eval / quality gate (`mvn_verify`, exclusive `class_majors`,
+optional `spring_boot_floor`, residual error tasks) is an **internal** harness
+gate. It is **not** the published Amazon / MigrationBench Class C maximal judge;
+`agent_status=passed` must not be treated as Amazon success.
+
 Pass only when **all** hold:
 
 1. Every `goal.verifiers` entry passes
@@ -93,7 +98,14 @@ Verifiers include `mvn_verify`, `class_majors`, and (when Spring is detected)
 ## Budget
 
 From handover: `max_turns: 80`,
-`escalate_after_consecutive_failed_stop_evals: 3`.
+`escalate_after_consecutive_failed_stop_evals: 3`,
+`yield_starvation_warn_after: 8`,
+`yield_starvation_force_after: 12`.
+
+**F1 yield-starvation ladder:** after N consecutive tool-only turns the harness
+injects a warn (does not stop), then forces a stop-eval; repeated failed
+post-edit stop-evals still escalate. Env overrides:
+`MIGBENCH_AGENT_YIELD_WARN_AFTER`, `MIGBENCH_AGENT_YIELD_FORCE_AFTER`.
 
 ## Artifacts
 

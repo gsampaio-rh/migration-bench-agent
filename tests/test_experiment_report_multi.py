@@ -62,6 +62,10 @@ def test_multi_condition_render_includes_compare() -> None:
         ]
     )
     assert 'id="condition-compare"' in html
+    assert 'id="viz-board"' in html
+    assert 'id="mb-viz-data"' in html
+    assert "cdn.jsdelivr.net/npm/d3@" in html
+    assert "chart-streak" in html
     assert "agent_devstral" in html
     assert "agent_claude_vertex" in html
     assert "40.0%" in html
@@ -76,7 +80,26 @@ def test_single_condition_omits_compare() -> None:
         [_fixture("agent_devstral", pass_at_1=0.4, prompt=100, completion=10)]
     )
     assert 'id="condition-compare"' not in html
+    assert 'id="viz-board"' in html
     assert "agent_devstral" in html
+
+
+def test_viz_payload_includes_repos() -> None:
+    mod = _load_report_module()
+    fixture = _fixture("agent_devstral", pass_at_1=0.4, prompt=100, completion=10)
+    fixture["eval"]["per_repo"] = [
+        {
+            "instance_id": "org__demo",
+            "amazon_success": True,
+            "agent_status": "passed",
+            "total_tokens": 1000,
+            "turns": 3,
+            "wall_time_s": 12.0,
+        }
+    ]
+    payload = mod._viz_payload([fixture])
+    assert payload["repo_ids"] == ["org__demo"]
+    assert payload["conditions"][0]["repos"][0]["short"] == "demo"
 
 
 def test_missing_metrics_file_errors(tmp_path: Path) -> None:

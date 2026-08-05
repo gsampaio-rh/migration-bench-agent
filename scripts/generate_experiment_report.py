@@ -382,14 +382,444 @@ def _render_compare(metrics_list: list[dict]) -> str:
 """
 
 
+def _viz_payload(metrics_list: list[dict]) -> dict:
+    """Serialize chart inputs for the embedded D3 board."""
+    conditions = []
+    repo_ids: list[str] = []
+    seen: set[str] = set()
+    for m in metrics_list:
+        ev = m.get("eval") or {}
+        eff = m.get("efficiency") or {}
+        tools = m.get("tools") or {}
+        cal = m.get("calibration") or {}
+        outcomes = m.get("outcomes") or {}
+        repos = ev.get("per_repo") or []
+        for r in repos:
+            iid = str(r.get("instance_id") or "")
+            if iid and iid not in seen:
+                seen.add(iid)
+                repo_ids.append(iid)
+        conditions.append(
+            {
+                "condition_id": m.get("condition_id") or "condition",
+                "run_id": m.get("run_id") or "",
+                "model": m.get("model") or "",
+                "success_count": int(ev.get("success_count") or 0),
+                "total": int(ev.get("total") or len(repos) or 0),
+                "pass_at_1": ev.get("pass_at_1"),
+                "prompt_tokens": eff.get("prompt_tokens"),
+                "completion_tokens": eff.get("completion_tokens"),
+                "tool_calls": tools.get("tool_calls"),
+                "wall_time_s": eff.get("wall_time_s"),
+                "calibration_f1": cal.get("f1"),
+                "outcome_counts": outcomes.get("counts") or {},
+                "repos": [
+                    {
+                        "instance_id": str(r.get("instance_id") or ""),
+                        "short": _short_id(str(r.get("instance_id") or "")),
+                        "amazon_success": r.get("amazon_success"),
+                        "agent_status": r.get("agent_status"),
+                        "total_tokens": r.get("total_tokens"),
+                        "turns": r.get("turns"),
+                        "wall_time_s": r.get("wall_time_s"),
+                    }
+                    for r in repos
+                ],
+            }
+        )
+    return {"conditions": conditions, "repo_ids": repo_ids}
+
+
+def _render_viz(metrics_list: list[dict]) -> str:
+    """Editorial D3 board (run-streak–inspired storytelling, light palette)."""
+    payload = _viz_payload(metrics_list)
+    n = sum(int(c.get("total") or 0) for c in payload["conditions"]) or 0
+    wins = sum(int(c.get("success_count") or 0) for c in payload["conditions"])
+    multi = len(metrics_list) > 1
+    headline = (
+        f"{len(metrics_list)} conditions. {n} repo-runs."
+        if multi
+        else f"{payload['conditions'][0]['total'] if payload['conditions'] else 0} repos. One streak."
+    )
+    payload_json = html.escape(json.dumps(payload, separators=(",", ":")), quote=False)
+    return f"""
+<section id="viz-board" class="viz">
+  <header class="viz-hero">
+    <p class="viz-kicker">MIGBENCH · STREAK BOARD</p>
+    <h2 class="viz-title">{_esc(headline)}</h2>
+    <p class="viz-lede">
+      Amazon maximal wins drawn like a running streak — one repo at a time,
+      no weather excuses. Charts are live D3 from <code>metrics.json</code>.
+    </p>
+    <p class="viz-source">
+      SOURCE · METRICS.JSON · {wins} AMAZON WINS ACROSS CONDITIONS · BUILT WITH D3
+    </p>
+  </header>
+  <div class="viz-grid">
+    <figure class="viz-panel">
+      <figcaption>
+        <strong>Score lollipops</strong>
+        <span>Amazon pass@1 · calibration F1</span>
+      </figcaption>
+      <div id="chart-scores" class="chart" role="img" aria-label="Score comparison chart"></div>
+    </figure>
+    <figure class="viz-panel">
+      <figcaption>
+        <strong>Token spend</strong>
+        <span>Prompt vs completion</span>
+      </figcaption>
+      <div id="chart-tokens" class="chart" role="img" aria-label="Token spend chart"></div>
+    </figure>
+    <figure class="viz-panel viz-wide">
+      <figcaption>
+        <strong>Repo streak</strong>
+        <span>Amazon pass / fail per condition — click a cell to jump</span>
+      </figcaption>
+      <div id="chart-streak" class="chart chart-tall" role="img" aria-label="Per-repo Amazon outcome streak"></div>
+    </figure>
+    <figure class="viz-panel">
+      <figcaption>
+        <strong>Agent outcomes</strong>
+        <span>passed · escalated · budget · other</span>
+      </figcaption>
+      <div id="chart-outcomes" class="chart" role="img" aria-label="Agent outcome composition"></div>
+    </figure>
+    <figure class="viz-panel">
+      <figcaption>
+        <strong>Effort vs win</strong>
+        <span>Tokens × Amazon success (first condition)</span>
+      </figcaption>
+      <div id="chart-effort" class="chart" role="img" aria-label="Tokens versus Amazon success"></div>
+    </figure>
+  </div>
+</section>
+<script id="mb-viz-data" type="application/json">{payload_json}</script>
+"""
+
+
+# Plain string (not f-string) so JS braces stay literal.
+_VIZ_JS = r"""
+(() => {
+  const el = document.getElementById("mb-viz-data");
+  if (!el || typeof d3 === "undefined") return;
+  let data;
+  try { data = JSON.parse(el.textContent || "{}"); } catch (_) { return; }
+  const conditions = data.conditions || [];
+  if (!conditions.length) return;
+
+  const colors = {
+    ink: "#1d1d1f",
+    muted: "#6e6e73",
+    line: "rgba(0,0,0,0.10)",
+    blue: "#0071e3",
+    green: "#1b7a34",
+    greenSoft: "#30d158",
+    red: "#c4312b",
+    orange: "#9a6700",
+    track: "#ececf0",
+    series: ["#0071e3", "#1d1d1f", "#ff9f0a", "#30d158"],
+  };
+
+  const shortCond = (id) => String(id || "")
+    .replace(/^agent_/, "")
+    .replace(/_/g, " ");
+
+  function size(sel, fallbackH) {
+    const node = document.querySelector(sel);
+    if (!node) return null;
+    const w = Math.max(280, node.clientWidth || 320);
+    return { node, w, h: fallbackH };
+  }
+
+  function clear(node) {
+    d3.select(node).selectAll("*").remove();
+  }
+
+  // --- Score lollipops (pass@1 + F1) ---
+  (function drawScores() {
+    const box = size("#chart-scores", 220);
+    if (!box) return;
+    clear(box.node);
+    const margin = { top: 12, right: 24, bottom: 28, left: 108 };
+    const innerW = box.w - margin.left - margin.right;
+    const innerH = box.h - margin.top - margin.bottom;
+    const svg = d3.select(box.node).append("svg")
+      .attr("viewBox", `0 0 ${box.w} ${box.h}`)
+      .attr("width", "100%").attr("height", box.h);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const rows = conditions.flatMap((c, i) => ([
+      { cond: shortCond(c.condition_id), metric: "Amazon pass@1", value: +c.pass_at_1 || 0, i },
+      { cond: shortCond(c.condition_id), metric: "Calibration F1", value: +c.calibration_f1 || 0, i },
+    ]));
+    const y = d3.scaleBand().domain(rows.map((d) => `${d.cond}·${d.metric}`))
+      .range([0, innerH]).padding(0.28);
+    const x = d3.scaleLinear().domain([0, 1]).range([0, innerW]).nice();
+    g.append("g").attr("class", "axis")
+      .call(d3.axisBottom(x).ticks(5).tickFormat(d3.format(".0%")))
+      .attr("transform", `translate(0,${innerH})`);
+    g.selectAll(".track").data(rows).join("line")
+      .attr("x1", 0).attr("x2", innerW)
+      .attr("y1", (d) => y(`${d.cond}·${d.metric}`) + y.bandwidth() / 2)
+      .attr("y2", (d) => y(`${d.cond}·${d.metric}`) + y.bandwidth() / 2)
+      .attr("stroke", colors.track).attr("stroke-width", 6).attr("stroke-linecap", "round");
+    g.selectAll(".stem").data(rows).join("line")
+      .attr("x1", 0)
+      .attr("x2", (d) => x(d.value))
+      .attr("y1", (d) => y(`${d.cond}·${d.metric}`) + y.bandwidth() / 2)
+      .attr("y2", (d) => y(`${d.cond}·${d.metric}`) + y.bandwidth() / 2)
+      .attr("stroke", (d) => colors.series[d.i % colors.series.length])
+      .attr("stroke-width", 3).attr("stroke-linecap", "round");
+    g.selectAll(".dot").data(rows).join("circle")
+      .attr("cx", (d) => x(d.value))
+      .attr("cy", (d) => y(`${d.cond}·${d.metric}`) + y.bandwidth() / 2)
+      .attr("r", 0)
+      .attr("fill", (d) => colors.series[d.i % colors.series.length])
+      .transition().duration(700).delay((_, i) => i * 60)
+      .attr("r", 6);
+    g.selectAll(".ylab").data(rows).join("text")
+      .attr("x", -8)
+      .attr("y", (d) => y(`${d.cond}·${d.metric}`) + y.bandwidth() / 2)
+      .attr("dy", "0.35em")
+      .attr("text-anchor", "end")
+      .attr("fill", colors.muted)
+      .attr("font-size", 11)
+      .text((d) => `${d.cond} · ${d.metric}`);
+  })();
+
+  // --- Token grouped bars ---
+  (function drawTokens() {
+    const box = size("#chart-tokens", 220);
+    if (!box) return;
+    clear(box.node);
+    const margin = { top: 18, right: 12, bottom: 36, left: 54 };
+    const innerW = box.w - margin.left - margin.right;
+    const innerH = box.h - margin.top - margin.bottom;
+    const svg = d3.select(box.node).append("svg")
+      .attr("viewBox", `0 0 ${box.w} ${box.h}`)
+      .attr("width", "100%").attr("height", box.h);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const keys = ["prompt_tokens", "completion_tokens"];
+    const labels = { prompt_tokens: "Prompt", completion_tokens: "Completion" };
+    const x0 = d3.scaleBand().domain(conditions.map((c) => shortCond(c.condition_id)))
+      .range([0, innerW]).padding(0.28);
+    const x1 = d3.scaleBand().domain(keys).range([0, x0.bandwidth()]).padding(0.15);
+    const ymax = d3.max(conditions, (c) => Math.max(+c.prompt_tokens || 0, +c.completion_tokens || 0)) || 1;
+    const y = d3.scaleLinear().domain([0, ymax * 1.08]).range([innerH, 0]);
+    g.append("g").call(d3.axisLeft(y).ticks(4).tickFormat(d3.format("~s")));
+    g.append("g").attr("transform", `translate(0,${innerH})`)
+      .call(d3.axisBottom(x0));
+    const color = d3.scaleOrdinal().domain(keys).range([colors.blue, colors.ink]);
+    const groups = g.selectAll(".grp").data(conditions).join("g")
+      .attr("transform", (d) => `translate(${x0(shortCond(d.condition_id))},0)`);
+    groups.selectAll("rect").data((d) => keys.map((k) => ({ key: k, value: +d[k] || 0 })))
+      .join("rect")
+      .attr("x", (d) => x1(d.key))
+      .attr("y", innerH)
+      .attr("width", x1.bandwidth())
+      .attr("height", 0)
+      .attr("fill", (d) => color(d.key))
+      .attr("rx", 4)
+      .transition().duration(700)
+      .attr("y", (d) => y(d.value))
+      .attr("height", (d) => innerH - y(d.value));
+    const legend = svg.append("g").attr("transform", `translate(${margin.left},${6})`);
+    keys.forEach((k, i) => {
+      const lg = legend.append("g").attr("transform", `translate(${i * 100},0)`);
+      lg.append("rect").attr("width", 10).attr("height", 10).attr("rx", 2).attr("fill", color(k));
+      lg.append("text").attr("x", 14).attr("y", 9).attr("font-size", 11).attr("fill", colors.muted)
+        .text(labels[k]);
+    });
+  })();
+
+  // --- Repo streak matrix ---
+  (function drawStreak() {
+    const box = size("#chart-streak", Math.max(260, 28 + (data.repo_ids || []).length * 22));
+    if (!box) return;
+    clear(box.node);
+    const repoIds = data.repo_ids || [];
+    if (!repoIds.length) {
+      d3.select(box.node).append("p").attr("class", "muted").text("No per-repo rows in metrics.");
+      return;
+    }
+    const margin = { top: 28, right: 16, bottom: 12, left: 150 };
+    const innerW = box.w - margin.left - margin.right;
+    const rowH = 20;
+    const innerH = repoIds.length * rowH;
+    const height = innerH + margin.top + margin.bottom;
+    const svg = d3.select(box.node).append("svg")
+      .attr("viewBox", `0 0 ${box.w} ${height}`)
+      .attr("width", "100%").attr("height", height);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const x = d3.scaleBand().domain(conditions.map((c) => c.condition_id)).range([0, innerW]).padding(0.2);
+    const y = d3.scaleBand().domain(repoIds).range([0, innerH]).padding(0.22);
+    svg.selectAll(".col").data(conditions).join("text")
+      .attr("x", (d) => margin.left + x(d.condition_id) + x.bandwidth() / 2)
+      .attr("y", 16)
+      .attr("text-anchor", "middle")
+      .attr("font-size", 11)
+      .attr("fill", colors.muted)
+      .text((d) => shortCond(d.condition_id));
+    const lookup = {};
+    conditions.forEach((c) => {
+      lookup[c.condition_id] = {};
+      (c.repos || []).forEach((r) => { lookup[c.condition_id][r.instance_id] = r; });
+    });
+    const cells = [];
+    repoIds.forEach((rid) => {
+      conditions.forEach((c) => {
+        const r = (lookup[c.condition_id] || {})[rid] || {};
+        cells.push({
+          rid, cid: c.condition_id, amazon: r.amazon_success, agent: r.agent_status,
+          short: r.short || rid.split("__").pop(),
+        });
+      });
+    });
+    g.selectAll(".ylab").data(repoIds).join("text")
+      .attr("x", -8)
+      .attr("y", (d) => y(d) + y.bandwidth() / 2)
+      .attr("dy", "0.35em")
+      .attr("text-anchor", "end")
+      .attr("font-size", 11)
+      .attr("fill", colors.ink)
+      .text((d) => (d.includes("__") ? d.split("__")[1] : d));
+    g.selectAll("rect").data(cells).join("rect")
+      .attr("x", (d) => x(d.cid))
+      .attr("y", (d) => y(d.rid))
+      .attr("width", x.bandwidth())
+      .attr("height", y.bandwidth())
+      .attr("rx", 5)
+      .attr("fill", (d) => d.amazon === true ? colors.greenSoft
+        : d.amazon === false ? "#ffb3ae" : colors.track)
+      .attr("stroke", (d) => d.amazon === true ? colors.green
+        : d.amazon === false ? colors.red : "transparent")
+      .attr("stroke-width", 1)
+      .style("cursor", "pointer")
+      .attr("opacity", 0)
+      .transition().duration(500).delay((_, i) => i * 8)
+      .attr("opacity", 1)
+      .selection()
+      .append("title")
+      .text((d) => `${d.short}\n${shortCond(d.cid)}\nAmazon=${d.amazon}\nAgent=${d.agent || "—"}`);
+    g.selectAll("rect").on("click", (_, d) => {
+      const target = document.querySelector(`[data-id="${CSS.escape(d.rid.toLowerCase())}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "center" });
+        target.classList.add("open");
+        const body = target.querySelector(".station-body");
+        const btn = target.querySelector(".station-head");
+        if (body) body.hidden = false;
+        if (btn) btn.setAttribute("aria-expanded", "true");
+      }
+    });
+  })();
+
+  // --- Outcome stacked bars ---
+  (function drawOutcomes() {
+    const box = size("#chart-outcomes", 220);
+    if (!box) return;
+    clear(box.node);
+    const margin = { top: 12, right: 16, bottom: 28, left: 108 };
+    const innerW = box.w - margin.left - margin.right;
+    const innerH = box.h - margin.top - margin.bottom;
+    const keys = ["passed", "escalated", "budget_exhausted", "missing", "other"];
+    const palette = {
+      passed: colors.greenSoft, escalated: "#ff9f0a",
+      budget_exhausted: colors.blue, missing: "#aeaeb2", other: colors.ink,
+    };
+    const rows = conditions.map((c) => {
+      const counts = c.outcome_counts || {};
+      const row = { cond: shortCond(c.condition_id) };
+      keys.forEach((k) => { row[k] = +counts[k] || 0; });
+      // fold unknown keys into other
+      Object.entries(counts).forEach(([k, v]) => {
+        if (!keys.includes(k)) row.other = (row.other || 0) + (+v || 0);
+      });
+      return row;
+    });
+    const stack = d3.stack().keys(keys)(rows);
+    const svg = d3.select(box.node).append("svg")
+      .attr("viewBox", `0 0 ${box.w} ${box.h}`)
+      .attr("width", "100%").attr("height", box.h);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const y = d3.scaleBand().domain(rows.map((d) => d.cond)).range([0, innerH]).padding(0.3);
+    const xmax = d3.max(rows, (d) => keys.reduce((s, k) => s + (d[k] || 0), 0)) || 1;
+    const x = d3.scaleLinear().domain([0, xmax]).range([0, innerW]);
+    g.append("g").attr("transform", `translate(0,${innerH})`).call(d3.axisBottom(x).ticks(4));
+    g.selectAll(".ylab").data(rows).join("text")
+      .attr("x", -8).attr("y", (d) => y(d.cond) + y.bandwidth() / 2)
+      .attr("dy", "0.35em").attr("text-anchor", "end")
+      .attr("font-size", 11).attr("fill", colors.muted).text((d) => d.cond);
+    g.selectAll("g.layer").data(stack).join("g")
+      .attr("fill", (d) => palette[d.key] || colors.ink)
+      .selectAll("rect").data((d) => d).join("rect")
+      .attr("y", (d) => y(d.data.cond))
+      .attr("x", (d) => x(d[0]))
+      .attr("height", y.bandwidth())
+      .attr("width", 0)
+      .transition().duration(700)
+      .attr("width", (d) => Math.max(0, x(d[1]) - x(d[0])));
+  })();
+
+  // --- Effort scatter (first condition) ---
+  (function drawEffort() {
+    const box = size("#chart-effort", 220);
+    if (!box) return;
+    clear(box.node);
+    const repos = conditions[0].repos || [];
+    if (!repos.length) return;
+    const margin = { top: 16, right: 16, bottom: 36, left: 44 };
+    const innerW = box.w - margin.left - margin.right;
+    const innerH = box.h - margin.top - margin.bottom;
+    const svg = d3.select(box.node).append("svg")
+      .attr("viewBox", `0 0 ${box.w} ${box.h}`)
+      .attr("width", "100%").attr("height", box.h);
+    const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+    const x = d3.scaleLinear()
+      .domain([0, (d3.max(repos, (d) => +d.total_tokens || 0) || 1) * 1.05])
+      .range([0, innerW]);
+    const y = d3.scaleLinear()
+      .domain([0, (d3.max(repos, (d) => +d.turns || 0) || 1) * 1.15])
+      .range([innerH, 0]);
+    g.append("g").attr("transform", `translate(0,${innerH})`)
+      .call(d3.axisBottom(x).ticks(4).tickFormat(d3.format("~s")));
+    g.append("g").call(d3.axisLeft(y).ticks(4));
+    g.append("text").attr("x", innerW).attr("y", innerH + 30)
+      .attr("text-anchor", "end").attr("font-size", 10).attr("fill", colors.muted)
+      .text("tokens →");
+    g.append("text").attr("x", -8).attr("y", -4)
+      .attr("text-anchor", "end").attr("font-size", 10).attr("fill", colors.muted)
+      .text("turns");
+    g.selectAll("circle").data(repos).join("circle")
+      .attr("cx", (d) => x(+d.total_tokens || 0))
+      .attr("cy", (d) => y(+d.turns || 0))
+      .attr("r", 0)
+      .attr("fill", (d) => d.amazon_success === true ? colors.greenSoft
+        : d.amazon_success === false ? "#ff453a" : "#aeaeb2")
+      .attr("fill-opacity", 0.85)
+      .attr("stroke", colors.ink).attr("stroke-width", 0.4)
+      .transition().duration(600).delay((_, i) => i * 25)
+      .attr("r", 6)
+      .selection()
+      .append("title")
+      .text((d) => `${d.short}\ntokens=${d.total_tokens}\nturns=${d.turns}\namazon=${d.amazon_success}`);
+  })();
+})();
+"""
+
+
 def render(metrics_list: list[dict]) -> str:
     compare = _render_compare(metrics_list)
+    viz = _render_viz(metrics_list)
     bodies = [_render_condition(m, i) for i, m in enumerate(metrics_list)]
     title = "Migration Bench · Session Report"
     if len(metrics_list) == 1:
         title = f"{metrics_list[0].get('condition_id') or 'Session'} · Migration Bench"
     elif len(metrics_list) > 1:
         title = "Migration Bench · Condition Compare"
+    jump = (
+        '<a href="#viz-board">Streak board</a>'
+        + (' · <a href="#condition-compare">Compare table</a>' if len(metrics_list) > 1 else "")
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -397,25 +827,29 @@ def render(metrics_list: list[dict]) -> str:
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>{_esc(title)}</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net"/>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Serif:wght@500;600;700&display=swap" rel="stylesheet"/>
 <style>
 :root {{
-  --bg: #f5f5f7;
+  --bg: #eef1f4;
   --surface: #ffffff;
-  --ink: #1d1d1f;
-  --muted: #6e6e73;
-  --line: rgba(0,0,0,0.08);
-  --blue: #0071e3;
-  --blue-soft: #e8f1fc;
+  --ink: #121417;
+  --muted: #5a616a;
+  --line: rgba(18,20,23,0.10);
+  --blue: #0b5fff;
+  --blue-soft: #e4edff;
   --green: #30d158;
   --green-soft: #e8f8ee;
   --orange: #ff9f0a;
   --orange-soft: #fff4e0;
   --red: #ff453a;
   --red-soft: #ffe8e6;
-  --shadow: 0 18px 50px rgba(0,0,0,0.08);
+  --shadow: 0 18px 50px rgba(18,20,23,0.08);
   --radius: 22px;
-  --font: "SF Pro Text", "SF Pro Display", -apple-system, "Helvetica Neue", sans-serif;
-  --display: "SF Pro Display", "New York", "Iowan Old Style", Georgia, serif;
+  --font: "IBM Plex Sans", "Source Sans 3", "Helvetica Neue", sans-serif;
+  --display: "IBM Plex Serif", "Source Serif 4", Georgia, serif;
 }}
 * {{ box-sizing: border-box; }}
 html {{ scroll-behavior: smooth; }}
@@ -424,9 +858,9 @@ body {{
   font-family: var(--font);
   color: var(--ink);
   background:
-    radial-gradient(1200px 500px at 10% -10%, #dcecff 0%, transparent 55%),
-    radial-gradient(900px 400px at 90% 0%, #f0f0f5 0%, transparent 50%),
-    var(--bg);
+    radial-gradient(1100px 480px at 8% -8%, #d4e2ff 0%, transparent 55%),
+    radial-gradient(800px 380px at 96% 0%, #dfe7ef 0%, transparent 50%),
+    linear-gradient(180deg, #f5f7fa 0%, var(--bg) 40%);
   line-height: 1.45;
 }}
 .wrap {{
@@ -453,6 +887,95 @@ body {{
   text-decoration: none;
   font-size: 0.95rem;
 }}
+.viz {{
+  margin-bottom: 1.75rem;
+}}
+.viz-hero {{
+  padding: 2.2rem 2rem 1.6rem;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background:
+    linear-gradient(135deg, rgba(11,95,255,0.07), transparent 42%),
+    linear-gradient(180deg, #fff 0%, #f3f6fa 100%);
+  box-shadow: var(--shadow);
+  margin-bottom: 1rem;
+}}
+.viz-kicker {{
+  margin: 0 0 0.55rem;
+  font-size: 0.72rem;
+  letter-spacing: 0.16em;
+  font-weight: 700;
+  color: var(--blue);
+}}
+.viz-title {{
+  margin: 0;
+  font-family: var(--display);
+  font-size: clamp(2.1rem, 5vw, 3.4rem);
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  font-weight: 700;
+}}
+.viz-lede {{
+  margin: 0.85rem 0 0;
+  max-width: 40rem;
+  color: var(--muted);
+  font-size: 1.05rem;
+}}
+.viz-lede code {{
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.9em;
+  background: rgba(0,0,0,0.05);
+  padding: 0.1rem 0.35rem;
+  border-radius: 5px;
+}}
+.viz-source {{
+  margin: 1.15rem 0 0;
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  border-top: 1px solid var(--line);
+  padding-top: 0.85rem;
+}}
+.viz-grid {{
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.85rem;
+}}
+.viz-panel {{
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem 1.1rem 0.85rem;
+  min-height: 0;
+}}
+.viz-panel.viz-wide {{ grid-column: 1 / -1; }}
+.viz-panel figcaption {{
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: baseline;
+  margin-bottom: 0.35rem;
+}}
+.viz-panel figcaption strong {{
+  font-family: var(--display);
+  font-size: 1.05rem;
+  letter-spacing: -0.02em;
+}}
+.viz-panel figcaption span {{
+  color: var(--muted);
+  font-size: 0.78rem;
+}}
+.chart {{
+  width: 100%;
+  min-height: 220px;
+}}
+.chart-tall {{ min-height: 280px; }}
+.chart .axis path, .chart .axis line {{ stroke: var(--line); }}
+.chart .axis text {{ fill: var(--muted); font-size: 10px; font-family: var(--font); }}
+.chart text {{ font-family: var(--font); }}
 .session-hero {{
   padding: 2.4rem 2.2rem 2rem;
   background: linear-gradient(180deg, #fff 0%, #fbfbfd 100%);
@@ -805,7 +1328,8 @@ body {{
 }}
 @media (max-width: 980px) {{
   .kpi-strip {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
-  .panel-row, .detail-grid {{ grid-template-columns: 1fr; }}
+  .panel-row, .detail-grid, .viz-grid {{ grid-template-columns: 1fr; }}
+  .viz-panel.viz-wide {{ grid-column: auto; }}
   .station-stats > div:nth-child(n+3) {{ display: none; }}
   .search-wrap {{ margin-left: 0; width: 100%; }}
   .repo-search {{ width: 100%; min-width: 0; }}
@@ -816,18 +1340,21 @@ body {{
   <div class="wrap">
     <div class="topbar">
       <div class="brand">Migration Bench · Agent Session</div>
-      <a href="#condition-compare">Jump to compare</a>
+      <div>{jump}</div>
     </div>
+    {viz}
     {compare}
     {"".join(bodies)}
     <footer class="footer" id="stations">
-      <p>Source of truth: <code>metrics.json</code> in this run directory.
+      <p>SOURCE · <code>metrics.json</code> · D3 streak board inspired by
+      <a href="https://leeknowlton.github.io/run-streak/" rel="noopener">run-streak</a>.
       Regenerate with
       <code>python3 scripts/collect_run_metrics.py &lt;run_dir&gt;</code>
       then
       <code>python3 scripts/generate_experiment_report.py &lt;run_dir&gt;</code>.</p>
     </footer>
   </div>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
 <script>
 (() => {{
   const root = document;
@@ -864,6 +1391,9 @@ body {{
     session.querySelector(".repo-search")?.addEventListener("input", () => applyFilters(session));
   }});
 }})();
+</script>
+<script>
+{_VIZ_JS}
 </script>
 </body>
 </html>

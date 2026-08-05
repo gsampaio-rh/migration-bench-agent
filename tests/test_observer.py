@@ -229,3 +229,181 @@ def test_readme_observer_section() -> None:
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
     assert "## Observer (feat-observer)" in readme
     assert "observer ≠ MigrationBench eval" in readme or "external-eval" in readme
+
+
+def test_dep_version_gap_below_floor_emits_error(tmp_path: Path) -> None:
+    from migbench_pipeline.observer.checks import DepVersionGapCheck
+    from migbench_pipeline.util.dependency_floors import load_floors
+
+    floor = load_floors()["com.h2database:h2"]
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    pom = workspace / "pom.xml"
+    pom.write_text(
+        """
+        <project>
+          <modelVersion>4.0.0</modelVersion>
+          <groupId>ex</groupId><artifactId>app</artifactId><version>1</version>
+          <dependencies>
+            <dependency>
+              <groupId>com.h2database</groupId>
+              <artifactId>h2</artifactId>
+              <version>1.4.200</version>
+            </dependency>
+          </dependencies>
+        </project>
+        """.strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    before = pom.read_bytes()
+    findings = DepVersionGapCheck().run(workspace, instance_id="x")
+    assert len(findings) == 1
+    f = findings[0]
+    assert f["check_id"] == "dep_version_gap"
+    assert f["severity"] == "error"
+    assert "com.h2database:h2" in f["message"]
+    assert "1.4.200" in f["message"]
+    assert floor in f["message"]
+    assert pom.read_bytes() == before
+
+
+def test_dep_version_gap_no_findings_when_floor_met(tmp_path: Path) -> None:
+    from migbench_pipeline.observer.checks import DepVersionGapCheck
+    from migbench_pipeline.util.dependency_floors import load_floors
+
+    floor = load_floors()["com.h2database:h2"]
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "pom.xml").write_text(
+        f"""
+        <project>
+          <modelVersion>4.0.0</modelVersion>
+          <groupId>ex</groupId><artifactId>app</artifactId><version>1</version>
+          <dependencies>
+            <dependency>
+              <groupId>com.h2database</groupId>
+              <artifactId>h2</artifactId>
+              <version>{floor}</version>
+            </dependency>
+          </dependencies>
+        </project>
+        """.strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    findings = DepVersionGapCheck().run(workspace, instance_id="x")
+    assert findings == []
+
+
+def test_dep_version_gap_ignores_release(tmp_path: Path) -> None:
+    from migbench_pipeline.observer.checks import DepVersionGapCheck
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "pom.xml").write_text(
+        """
+        <project>
+          <modelVersion>4.0.0</modelVersion>
+          <groupId>ex</groupId><artifactId>app</artifactId><version>1</version>
+          <dependencies>
+            <dependency>
+              <groupId>com.h2database</groupId>
+              <artifactId>h2</artifactId>
+              <version>RELEASE</version>
+            </dependency>
+          </dependencies>
+        </project>
+        """.strip()
+        + "\n",
+        encoding="utf-8",
+    )
+    findings = DepVersionGapCheck().run(workspace, instance_id="x")
+    assert findings == []
+
+
+def test_reactor_sibling_resolve_predicates(
+    fixtures_dir: Path, runs_root: Path
+) -> None:
+    from migbench_pipeline.observer.checks import ReactorSiblingResolveCheck
+    from migbench_pipeline.run_layout import write_repo_json
+
+    run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-reactor")
+    workspace = run_dir / "known-alpha" / "src" / "workspace"
+    check = ReactorSiblingResolveCheck(run_dir)
+
+    # absent rewrite.json
+    assert check.run(workspace, instance_id="known-alpha") == []
+
+    write_repo_json(
+        run_dir,
+        "known-alpha",
+        "rewrite.json",
+        {
+            "instance_id": "known-alpha",
+            "status": "changed",
+            "reactor_hygiene": {
+                "ok": False,
+                "install_attempted": True,
+                "multi_module": True,
+                "error": "sibling missing",
+            },
+        },
+    )
+    bad = check.run(workspace, instance_id="known-alpha")
+    assert len(bad) == 1
+    assert bad[0]["check_id"] == "reactor_sibling_resolve"
+    assert bad[0]["severity"] == "error"
+
+    write_repo_json(
+        run_dir,
+        "known-alpha",
+        "rewrite.json",
+        {
+            "instance_id": "known-alpha",
+            "status": "changed",
+            "reactor_hygiene": {
+                "ok": True,
+                "install_attempted": True,
+                "multi_module": True,
+            },
+        },
+    )
+    assert check.run(workspace, instance_id="known-alpha") == []
+
+
+def test_default_checks_includes_dep_and_reactor(
+    fixtures_dir: Path, runs_root: Path
+) -> None:
+    run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-default-dep")
+    report = observe_run(run_dir)
+    assert report["checks_run"][0] == "workspace_present"
+    assert report["checks_run"][1] == "rewrite_diff_present"
+    assert "dep_version_gap" in report["checks_run"]
+    assert "reactor_sibling_resolve" in report["checks_run"]
+
+
+def test_java17_bytecode_mixed_majors_still_errors(
+    fixtures_dir: Path, runs_root: Path
+) -> None:
+    from migbench_pipeline.observer.checks import Java17BytecodeCheck
+    from migbench_pipeline.run_layout import write_repo_json
+
+    run_dir = _make_run(fixtures_dir, runs_root, ["known-alpha"], "ob-majors")
+    write_repo_json(
+        run_dir,
+        "known-alpha",
+        "characterize_workspace.json",
+        {
+            "instance_id": "known-alpha",
+            "compiled_majors": [52, 61],
+        },
+    )
+    findings = Java17BytecodeCheck(run_dir).run(
+        run_dir / "known-alpha" / "src" / "workspace",
+        instance_id="known-alpha",
+    )
+    assert any(
+        f["check_id"] == "java17_bytecode" and f["severity"] == "error"
+        for f in findings
+    )

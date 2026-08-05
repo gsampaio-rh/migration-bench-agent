@@ -23,6 +23,7 @@ from migbench_pipeline.run_layout import (
     write_summary,
 )
 from migbench_pipeline.util.pom_inspect import class_majors, read_pom_java_props
+from migbench_pipeline.util.workspace_hygiene import wipe_workspace_targets
 
 Target = Literal["baseline", "workspace"]
 
@@ -119,6 +120,8 @@ def _process_instance(
     log_dir = stage_dir(run_dir, instance_id, stage_name)
     label = f"characterize_{target}/{instance_id}"
     write_stage_log_banner(run_dir, instance_id, stage_name, status="start")
+    if target == "workspace":
+        wipe_workspace_targets(project_dir)
     exec_result = runner.run(project_dir, label=label, log_dir=log_dir)
     write_stage_log_banner(
         run_dir,

@@ -36,7 +36,12 @@ def init_task_state(handover: dict[str, Any]) -> dict[str, Any]:
                 "title": task.get("title") or "",
             }
         )
-    return {"tasks": tasks, "updated_at": _now()}
+    return {
+        "tasks": tasks,
+        "last_failure_signature": None,
+        "observed_class_majors": None,
+        "updated_at": _now(),
+    }
 
 
 def write_task_state(agent_dir: Path, state: dict[str, Any]) -> None:

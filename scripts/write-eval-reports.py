@@ -10,6 +10,7 @@ Amazon MigrationBench only logs booleans. This script:
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -24,7 +25,18 @@ FINAL_EVAL_RE = re.compile(
 BUILD_TESTS_RE = re.compile(
     r"Repo \(Build success, #tests\) = \((?P<build>True|False), (?P<tests>-?\d+)\)"
 )
+ARTIFACT_RE = re.compile(r"Could not find artifact ([^\s\\,'\"]+)")
+DEP_GAP_HEADER = "didn't achieve the required versions"
 REQUIRED_MAJOR = 61
+STRUCTURED_REASON_CODES = frozenset(
+    {
+        "dep_version_gap",
+        "sibling_snapshot_resolve",
+        "mixed_class_majors",
+        "amazon_build_failed",
+        "amazon_success_false",
+    }
+)
 
 
 def _read_pom_java_props(pom: Path) -> dict[str, str | None]:
@@ -83,15 +95,82 @@ def _mvn_verify(workspace: Path, timeout: int) -> tuple[int, str]:
     return completed.returncode, tail
 
 
+def _instance_id_from_workspace_path(path: str) -> str | None:
+    """Extract ``owner__repo`` from …/<id>/src/workspace or …/<id>/workspace."""
+    parts = Path(path).parts
+    if len(parts) < 2:
+        return None
+    if parts[-1] != "workspace":
+        return None
+    if len(parts) >= 3 and parts[-2] == "src":
+        return parts[-3]
+    return parts[-2]
+
+
+def _parse_dep_gap_line(line: str) -> list[dict] | None:
+    """Parse the WARNING list-of-dicts line after a dep-gap header."""
+    # Strip log prefix up to first '[' of the Python list.
+    bracket = line.find("[{")
+    if bracket < 0:
+        bracket = line.find("[")
+    if bracket < 0:
+        return None
+    payload = line[bracket:].strip()
+    try:
+        parsed = ast.literal_eval(payload)
+    except (SyntaxError, ValueError):
+        return None
+    if not isinstance(parsed, list):
+        return None
+    gaps: list[dict] = []
+    for item in parsed:
+        if not isinstance(item, dict):
+            continue
+        dep = item.get("dependency")
+        if not isinstance(dep, str):
+            continue
+        gaps.append(
+            {
+                "dependency": dep,
+                "expected-version": item.get("expected-version"),
+                "transformed-version": item.get("transformed-version"),
+                "valid-version-update": item.get("valid-version-update"),
+            }
+        )
+    return gaps
+
+
 def _parse_amazon_log(log_path: Path) -> dict[str, dict]:
-    """Map absolute workspace path → amazon fields from log order."""
+    """Map workspace path and instance_id → amazon fields from log order."""
     if not log_path.is_file():
         return {}
     text = log_path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
-    by_path: dict[str, dict] = {}
+    by_key: dict[str, dict] = {}
     pending_build: tuple[bool, int] | None = None
+    pending_dep_gaps: list[dict] = []
+    pending_resolve_errors: list[str] = []
+    expect_dep_gap_list = False
+
     for line in lines:
+        if expect_dep_gap_list:
+            expect_dep_gap_list = False
+            parsed = _parse_dep_gap_line(line)
+            if parsed is not None:
+                pending_dep_gaps = parsed
+            # Malformed line: keep going without crashing.
+            continue
+
+        if DEP_GAP_HEADER in line:
+            expect_dep_gap_list = True
+            continue
+
+        if "Unable to resolve maven dependency" in line or "Could not find artifact" in line:
+            for match in ARTIFACT_RE.finditer(line):
+                artifact = match.group(1).rstrip(")")
+                if artifact not in pending_resolve_errors:
+                    pending_resolve_errors.append(artifact)
+
         build_match = BUILD_TESTS_RE.search(line)
         if build_match:
             pending_build = (
@@ -99,18 +178,48 @@ def _parse_amazon_log(log_path: Path) -> dict[str, dict]:
                 int(build_match.group("tests")),
             )
             continue
+
         final_match = FINAL_EVAL_RE.search(line)
         if final_match:
             path = final_match.group("path")
-            by_path[path] = {
+            instance_id = _instance_id_from_workspace_path(path)
+            record = {
                 "github_url": final_match.group("url"),
                 "success": final_match.group("ok") == "True",
                 "amazon_build_success": pending_build[0] if pending_build else None,
                 "amazon_num_tests": pending_build[1] if pending_build else None,
                 "raw_final_line": line.strip(),
+                "log_workspace_path": path,
+                "instance_id": instance_id,
+                "dep_gaps": list(pending_dep_gaps),
+                "resolve_errors": list(pending_resolve_errors),
             }
+            by_key[path] = record
+            if instance_id:
+                by_key[instance_id] = record
             pending_build = None
-    return by_path
+            pending_dep_gaps = []
+            pending_resolve_errors = []
+    return by_key
+
+
+def _lookup_amazon(
+    amazon_by_key: dict[str, dict],
+    *,
+    workspace_resolved: str,
+    instance_id: str,
+) -> dict:
+    amazon = amazon_by_key.get(workspace_resolved) or amazon_by_key.get(instance_id) or {}
+    if amazon:
+        return amazon
+    for path, payload in amazon_by_key.items():
+        if "/" not in path and "__" not in path:
+            continue
+        if path.endswith(f"/{instance_id}/workspace") or path.endswith(
+            f"/{instance_id}/src/workspace"
+        ):
+            return payload
+    return {}
 
 
 def _failure_reasons(
@@ -120,27 +229,88 @@ def _failure_reasons(
     majors: list[int],
     mvn_exit: int | None,
     pom: dict[str, str | None],
-) -> list[str]:
-    reasons: list[str] = []
+    dep_gaps: list[dict] | None = None,
+    resolve_errors: list[str] | None = None,
+) -> list[dict]:
+    reasons: list[dict] = []
+    gaps = list(dep_gaps or [])
+    resolve = list(resolve_errors or [])
+
     if amazon_success is False:
-        reasons.append("Amazon MigrationBench Final eval Success = False")
+        reasons.append(
+            {
+                "code": "amazon_success_false",
+                "detail": "Amazon MigrationBench Final eval Success = False",
+            }
+        )
     if amazon_build is False:
         reasons.append(
-            "Amazon build_success gate failed "
-            "(mvn clean verify and/or compiled majors != {61})"
+            {
+                "code": "amazon_build_failed",
+                "detail": (
+                    "Amazon build_success gate failed "
+                    "(mvn clean verify and/or compiled majors != {61})"
+                ),
+            }
+        )
+    if gaps:
+        reasons.append(
+            {
+                "code": "dep_version_gap",
+                "detail": "dependencies didn't achieve the required versions",
+                "gaps": gaps,
+            }
+        )
+    snapshot_artifacts = [a for a in resolve if "SNAPSHOT" in a]
+    if snapshot_artifacts:
+        reasons.append(
+            {
+                "code": "sibling_snapshot_resolve",
+                "detail": "Could not find sibling/reactor SNAPSHOT artifact",
+                "artifacts": snapshot_artifacts,
+            }
+        )
+    elif resolve:
+        reasons.append(
+            {
+                "code": "sibling_snapshot_resolve",
+                "detail": "Could not find artifact during dependency:resolve",
+                "artifacts": resolve,
+            }
         )
     if majors and set(majors) != {REQUIRED_MAJOR}:
         reasons.append(
-            f"compiled class majors {majors} != required {{{REQUIRED_MAJOR}}} (Java 17)"
+            {
+                "code": "mixed_class_majors",
+                "detail": (
+                    f"compiled class majors {majors} != required {{{REQUIRED_MAJOR}}} (Java 17)"
+                ),
+            }
         )
-    if not majors:
-        reasons.append("no compiled classes under target/classes (cannot prove Java 17)")
+    if not majors and amazon_success is False:
+        reasons.append(
+            {
+                "code": "mixed_class_majors",
+                "detail": "no compiled classes under target/classes (cannot prove Java 17)",
+            }
+        )
     java_ver = pom.get("java.version") or pom.get("maven.compiler.source")
     if java_ver and not any(token in java_ver for token in ("17", "21")):
-        reasons.append(f"POM still targets Java {java_ver!r} (not 17)")
+        reasons.append(
+            {
+                "code": "amazon_build_failed",
+                "detail": f"POM still targets Java {java_ver!r} (not 17)",
+            }
+        )
     if mvn_exit not in (None, 0):
-        reasons.append(f"local mvn clean verify exited {mvn_exit}")
-    return reasons
+        reasons.append(
+            {
+                "code": "amazon_build_failed",
+                "detail": f"local mvn clean verify exited {mvn_exit}",
+            }
+        )
+    # Drop unknown codes if any slipped in.
+    return [r for r in reasons if r.get("code") in STRUCTURED_REASON_CODES]
 
 
 def _resolve_migration_bench_meta(
@@ -217,7 +387,7 @@ def main() -> int:
     eval_dir = run_dir / "eval"
     eval_dir.mkdir(parents=True, exist_ok=True)
     log_path = eval_dir / "run_eval.log"
-    amazon_by_path = _parse_amazon_log(log_path)
+    amazon_by_key = _parse_amazon_log(log_path)
     mb_meta = _resolve_migration_bench_meta(
         eval_dir,
         is_maximal_cli=args.is_maximal_migration,
@@ -260,15 +430,11 @@ def main() -> int:
             continue
         instance_id = child.name
         workspace_resolved = str(workspace.resolve())
-        amazon = amazon_by_path.get(workspace_resolved, {})
-        # Also match by suffix if Amazon path differs slightly.
-        if not amazon:
-            for path, payload in amazon_by_path.items():
-                if path.endswith(f"/{instance_id}/workspace") or path.endswith(
-                    f"/{instance_id}/src/workspace"
-                ):
-                    amazon = payload
-                    break
+        amazon = _lookup_amazon(
+            amazon_by_key,
+            workspace_resolved=workspace_resolved,
+            instance_id=instance_id,
+        )
 
         pom = _read_pom_java_props(workspace / "pom.xml")
         majors = _class_majors(workspace)
@@ -282,12 +448,16 @@ def main() -> int:
         owner_repo = instance_id.replace("__", "/", 1) if "__" in instance_id else instance_id
         github_url = amazon.get("github_url") or f"https://github.com/{owner_repo}"
         success = amazon.get("success")
+        dep_gaps = list(amazon.get("dep_gaps") or [])
+        resolve_errors = list(amazon.get("resolve_errors") or [])
         reasons = _failure_reasons(
             amazon_success=success,
             amazon_build=amazon.get("amazon_build_success"),
             majors=majors,
             mvn_exit=mvn_exit,
             pom=pom,
+            dep_gaps=dep_gaps,
+            resolve_errors=resolve_errors,
         )
 
         report = {
@@ -300,6 +470,9 @@ def main() -> int:
                 "build_success": amazon.get("amazon_build_success"),
                 "num_tests": amazon.get("amazon_num_tests"),
                 "raw_final_line": amazon.get("raw_final_line"),
+                "dep_gaps": dep_gaps,
+                "resolve_errors": resolve_errors,
+                "log_workspace_path": amazon.get("log_workspace_path"),
             },
             "diagnostics": {
                 "pom": pom,

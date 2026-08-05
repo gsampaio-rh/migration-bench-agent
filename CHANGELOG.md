@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.2 — 2026-08-05
+
+Amazon maximal uplift path on corpus-15 (Devstral floors15) plus resilience / floors / report polish.
+
+### Agent resilience
+- LLM request timeout default raised; retries on provider timeout (`MIGBENCH_AGENT_REQUEST_TIMEOUT`, `MIGBENCH_AGENT_REQUEST_MAX_ATTEMPTS`)
+- Harness writes `status=provider_timeout` instead of silent `unknown`
+- External eval runner prefers `$ROOT/.venv/bin/python`
+
+### Pipeline floors & hygiene
+- Cross-POM `${property}` resolution in dependency floors
+- Floor coverage: `org.slf4j:slf4j-simple` (and related SLF4J gaps)
+- LLM-facing copy packaged under `migbench_agent.messages` (Option B); policy/harness delegate
+
+### Experiment report
+- D3 “streak board” in `scripts/generate_experiment_report.py` (scores, tokens, repo×condition matrix, outcomes, effort scatter)
+- Multi-condition compare HTML (e.g. Devstral vs Claude)
+
+### Proof
+- Run `runs/20260804T224654Z-v1.1.2-devstral-floors15`: Amazon maximal **10/15** (catchup baseline 6/15 under `…-v1.1.1-devstral-catchup15`)
+
 ## 1.1.1 — 2026-08-04
 
 Behavior-preserving Option B package layout for `migbench_agent` (no CLI/env/artifact contract changes).

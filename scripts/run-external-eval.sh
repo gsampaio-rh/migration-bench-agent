@@ -22,6 +22,20 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# Prefer project venv (GitPython etc.); floors15 bogus 0/15 used bare PATH python3.
+if [[ -x "$ROOT/.venv/bin/python" ]]; then
+  PYTHON_BIN="$ROOT/.venv/bin/python"
+else
+  PYTHON_BIN="$(command -v python3 || true)"
+fi
+if [[ -z "${PYTHON_BIN}" ]]; then
+  echo "error: no executable $ROOT/.venv/bin/python and python3 not on PATH" >&2
+  exit 1
+fi
+PYTHON_BIN="$(cd "$(dirname "$PYTHON_BIN")" && pwd)/$(basename "$PYTHON_BIN")"
+echo "[external-eval] python=$PYTHON_BIN"
+
 RUN_DIR="${1:-}"
 if [[ -z "$RUN_DIR" ]]; then
   echo "usage: $0 <run_dir>" >&2
@@ -68,7 +82,7 @@ fi
 REQUIRE_MAJOR="${MIGBENCH_EVAL_REQUIRE_MAJOR:-61}"
 
 # Persist the exact flags before Amazon runs (source of truth for reports).
-python3 - "$EVAL_DIR/eval_config.json" "$EVAL_MODE" "$IS_MAXIMAL" "$REQUIRE_MAJOR" "$USE_DOCKER" "$WORKERS" <<'PY'
+"$PYTHON_BIN" - "$EVAL_DIR/eval_config.json" "$EVAL_MODE" "$IS_MAXIMAL" "$REQUIRE_MAJOR" "$USE_DOCKER" "$WORKERS" <<'PY'
 import json, sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -107,12 +121,12 @@ if [[ "$USE_DOCKER" == "1" ]]; then
 fi
 
 set +e
-python3 -m migration_bench.run_eval "${ARGS[@]}" 2>&1 | tee "$EVAL_DIR/run_eval.log"
+"$PYTHON_BIN" -m migration_bench.run_eval "${ARGS[@]}" 2>&1 | tee "$EVAL_DIR/run_eval.log"
 RC=${PIPESTATUS[0]}
 set -e
 
 # Structured per-repo reports (Amazon log is boolean-only).
-python3 "$ROOT/scripts/write-eval-reports.py" "$RUN_DIR" \
+"$PYTHON_BIN" "$ROOT/scripts/write-eval-reports.py" "$RUN_DIR" \
   --is-maximal-migration "$IS_MAXIMAL" \
   --require-compiled-java-major-version "$REQUIRE_MAJOR"
 

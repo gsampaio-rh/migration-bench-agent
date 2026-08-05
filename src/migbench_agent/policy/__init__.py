@@ -1,5 +1,6 @@
 """Agent policy: context compaction, stop queries, verifier runners."""
 
+from migbench_agent.policy.budget import resolve_yield_starvation_thresholds
 from migbench_agent.policy.context import (
     build_initial_messages,
     estimate_chars,
@@ -22,6 +23,7 @@ from migbench_agent.policy.verifiers import (
 
 __all__ = [
     "ShellRunner",
+    "resolve_yield_starvation_thresholds",
     "build_initial_messages",
     "default_shell_runner",
     "error_tasks_all_done",

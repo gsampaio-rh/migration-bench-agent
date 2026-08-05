@@ -246,6 +246,18 @@ class AgentTrace:
     def stop_eval(self, *, turn: int, payload: dict[str, Any]) -> None:
         self.emit({"type": "stop_eval", "turn": turn, **payload})
 
+    def yield_starvation_warn(
+        self, *, turn: int, message: str, detail: dict[str, Any] | None = None
+    ) -> None:
+        payload: dict[str, Any] = {
+            "type": "yield_starvation_warn",
+            "turn": turn,
+            "message": message,
+        }
+        if detail is not None:
+            payload["detail"] = detail
+        self.emit(payload)
+
     def session_end(self, result: dict[str, Any]) -> None:
         self.emit(
             {
