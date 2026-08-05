@@ -1,6 +1,6 @@
-"""Run individual goal.verifiers checks (I/O / subprocess).
+"""Goal-verifier I/O: single checks and the full ``goal.verifiers`` suite.
 
-Used by named check tools and by ``policy.yield_completion.run_goal_verifiers``.
+Used by named check tools and by ``policy.yield_completion`` (predicates only).
 """
 
 from __future__ import annotations
@@ -32,6 +32,31 @@ def default_shell_runner(
         timeout=timeout_sec,
     )
     return proc.returncode, proc.stdout or "", proc.stderr or ""
+
+
+def run_goal_verifiers(
+    handover: dict[str, Any],
+    *,
+    workspace: Path,
+    shell_runner: ShellRunner | None = None,
+    majors_override: list[int] | None = None,
+    mvn_exit_override: int | None = None,
+) -> list[dict[str, Any]]:
+    """Run every ``goal.verifiers`` entry (mvn_verify, class_majors, …)."""
+    results: list[dict[str, Any]] = []
+    for verifier in handover.get("goal", {}).get("verifiers") or []:
+        if not isinstance(verifier, dict):
+            continue
+        results.append(
+            run_goal_check(
+                verifier,
+                workspace=workspace,
+                shell_runner=shell_runner,
+                majors_override=majors_override,
+                mvn_exit_override=mvn_exit_override,
+            )
+        )
+    return results
 
 
 def run_goal_check(

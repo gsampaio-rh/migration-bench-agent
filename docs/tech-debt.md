@@ -111,7 +111,7 @@ Não move Amazon sozinho; útil em paralelo com hard-fails / quality gate.
 - [x] **LLM timeout → `provider_timeout`** — shipped v1.1.2 (`request_timeout` + retries + status no harness)
 - [x] **Eval precisa do `.venv` (GitPython)** — shipped v1.1.2 (`run-external-eval.sh` prefer `.venv`)
 - [x] **Post-hygiene layout** — `policy/` = yield completion only; `tools/goal_checks` + named check tools; `budget.py` at package root; docs in `docs/agent-architecture.md`
-- [ ] **Break `tools ↔ policy` import cycle** — policy should not import `tools.goal_checks`; wire ports from harness (see architecture audit score B)
+- [x] **Break `tools ↔ policy` import cycle** — suite I/O in `tools.goal_checks`; `policy → tools` only (no ports/harness wiring)
 
 ---
 
@@ -171,4 +171,4 @@ Não move Amazon sozinho; útil em paralelo com hard-fails / quality gate.
 
 1. Automatizar **quality gate `num_tests > 0`** + JUnit4→5 / vintage (anti-regressão dos wins 9–10).  
 2. Atacar hard fails na ordem ROI: **sonar** → **laputa** → **mustache** → **zalando** → **camunda**.  
-3. Só depois: soft-floors / KB H2. Hygiene §1–§5 + layout docs done; optional follow-up: break `tools ↔ policy` cycle.
+3. Só depois: soft-floors / KB H2. Hygiene §1–§5 + layout docs done; `tools ↔ policy` cycle closed.

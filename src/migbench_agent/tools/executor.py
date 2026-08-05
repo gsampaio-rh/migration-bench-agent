@@ -8,8 +8,11 @@ from typing import Any
 
 from migbench_agent.errors import AgentError
 from migbench_agent.config import mvn_timeout_sec
-from migbench_agent.policy.yield_completion import run_goal_verifiers
-from migbench_agent.tools.goal_checks import ShellRunner, run_goal_check
+from migbench_agent.tools.goal_checks import (
+    ShellRunner,
+    run_goal_check,
+    run_goal_verifiers,
+)
 from migbench_agent.tools.maven_parse import enrich_failure_observation
 from migbench_agent.tools.schemas import READ_WINDOW
 from migbench_agent.tools.shell_policy import command_denied

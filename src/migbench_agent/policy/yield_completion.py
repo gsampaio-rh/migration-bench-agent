@@ -1,7 +1,7 @@
 """Yield-completion policy when the agent claims done.
 
-Owns running the full ``goal.verifiers`` suite, reconciling tasks, and the
-pass/fail predicate. Single-check I/O lives in ``tools.goal_checks``.
+Owns reconciling tasks and the pass/fail predicate. Suite / single-check I/O
+lives in ``tools.goal_checks`` (one-way dependency: policy → tools).
 """
 
 from __future__ import annotations
@@ -10,7 +10,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from migbench_agent.tools.goal_checks import ShellRunner, run_goal_check
+from migbench_agent.tools.goal_checks import (
+    ShellRunner,
+    run_goal_verifiers,
+)
+
+# Re-export for callers that import the suite via policy.
+__all__ = [
+    "YieldCompletionResult",
+    "completion_yield_passed",
+    "evaluate_yield_completion",
+    "reconcile_tasks",
+    "run_goal_verifiers",
+]
 
 
 @dataclass(frozen=True)
@@ -20,31 +32,6 @@ class YieldCompletionResult:
     passed: bool
     verifier_results: list[dict[str, Any]]
     task_state: dict[str, Any]
-
-
-def run_goal_verifiers(
-    handover: dict[str, Any],
-    *,
-    workspace: Path,
-    shell_runner: ShellRunner | None = None,
-    majors_override: list[int] | None = None,
-    mvn_exit_override: int | None = None,
-) -> list[dict[str, Any]]:
-    """Run every ``goal.verifiers`` entry (mvn_verify, class_majors, …)."""
-    results: list[dict[str, Any]] = []
-    for verifier in handover.get("goal", {}).get("verifiers") or []:
-        if not isinstance(verifier, dict):
-            continue
-        results.append(
-            run_goal_check(
-                verifier,
-                workspace=workspace,
-                shell_runner=shell_runner,
-                majors_override=majors_override,
-                mvn_exit_override=mvn_exit_override,
-            )
-        )
-    return results
 
 
 def reconcile_tasks(

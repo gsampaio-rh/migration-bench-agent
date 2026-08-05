@@ -5,7 +5,8 @@ Durable map of the package after the hygiene reshape. Companion ops docs:
 (on-disk layout), [`tech-debt.md`](tech-debt.md) (product debt).
 
 Architecture audit: `.harness/audits/audit-architecture-20260805T115053Z.json`
-(score **B** — clear layers; one `tools ↔ policy` import cycle).
+(score **B** at audit time for a `tools ↔ policy` cycle; cycle resolved by
+keeping suite I/O in `tools.goal_checks`, policy → tools only).
 
 ## Purpose
 
@@ -31,8 +32,8 @@ cli → harness.run_agent
 | `cli` / `__main__` | Composition root: parse args, resolve workspace, build provider, exit codes | harness, llm, workspace |
 | `harness` | ReAct loop: LLM turn → tools → hooks; budget; result.json | hooks, tools, context, artifacts, budget, llm |
 | `hooks` | Deterministic lifecycle: `post_tool`, `on_tool_streak`, `on_yield` | policy, artifacts, messages, observability, tools |
-| `policy` | Yield-completion rules only (`yield_completion`) | goal-check **ports** (today: `tools.goal_checks` — see debt) |
-| `tools` | ACI + named checks: schemas, executor, `goal_checks`, `maven_parse`, shell policy | config, workspace; should not own pass/fail predicates |
+| `policy` | Yield-completion rules only (`yield_completion`) | `tools.goal_checks` (suite I/O); no reverse import |
+| `tools` | ACI + named checks: schemas, executor, `goal_checks` (check + suite I/O), `maven_parse`, shell policy | config, workspace; does not own pass/fail predicates |
 | `context` | Assemble hygiene (prepare / clear / sticky / compact) — not a hook | config, messages |
 | `messages` | LLM-facing copy (system/user prompts, gate feedback) | artifacts (task queries for prompts) |
 | `artifacts` | On-disk agent dirs + `task_state` load/save + open-error queries | observability (re-export / facade only where needed) |
@@ -58,7 +59,7 @@ the streak ladder), not on every LLM turn.
 
 Pass when all hold (see `policy.yield_completion`):
 
-1. Every `goal.verifiers` entry passes (`run_goal_verifiers` → `tools.run_goal_check`)
+1. Every `goal.verifiers` entry passes (`tools.run_goal_verifiers` → `run_goal_check`)
 2. Every `tasks[]` item with `severity == "error"` is `done` (reconciled in task_state)
 3. Handover stop flags (`require_all_verifiers`, `require_all_error_tasks_done`)
 
@@ -87,13 +88,10 @@ cli → harness → hooks → policy
                 ↘ context / messages / artifacts / observability
 ```
 
-**Known debt:** `tools ↔ policy` cycle —
-
-- `tools.executor` imports `policy.run_goal_verifiers` for the named suite tool
-- `policy.yield_completion` imports `tools.goal_checks` for I/O
-
-Preferred fix (not blocking docs): ports next to policy; harness wires
-`run_goal_check` / suite into `ToolExecutor` so neither package imports the other.
+**Dependency direction (checks):** suite + single-check I/O live in
+`tools.goal_checks`. `policy` imports that leaf for yield evaluation;
+`tools.executor` calls the same leaf for the named suite tool. No
+`tools → policy` import.
 
 ## Invariants
 

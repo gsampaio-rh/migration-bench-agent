@@ -27,7 +27,7 @@ def system_instructions(handover: dict[str, Any]) -> str:
         "Treat non-zero exits and verifier failures as feedback to fix, not as "
         "final external scoring.\n"
         "Do not invoke OpenRewrite. Do not run external Amazon scorers or "
-        "final_eval outside this harness.\n"
+        "eval scripts outside this harness.\n"
         "Prefer inspect_pom and windowed read_file over dumping large files.\n"
         "Prefer targeted mvn commands until near completion.\n"
         "Done only when you yield (reply without tools) and the harness "

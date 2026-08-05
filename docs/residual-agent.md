@@ -92,8 +92,9 @@ gate. It is **not** the published Amazon / MigrationBench Class C maximal judge;
 Lifecycle enforcement lives in `migbench_agent.hooks`, named by fire moment:
 `post_tool`, `on_tool_streak`, `on_yield` — deterministic harness hooks, not
 prompt soft-rules. Yield completion predicates live in
-`migbench_agent.policy.yield_completion`. Single-check I/O lives in
-`migbench_agent.tools.goal_checks`. Context assemble
+`migbench_agent.policy.yield_completion`. Check + suite I/O lives in
+`migbench_agent.tools.goal_checks` (policy imports tools; not the reverse).
+Context assemble
 (prepare/clear/sticky/compact) lives in `migbench_agent.context` (hygiene, not
 a hook); knobs in `migbench_agent.config` / `budget`; LLM copy in
 `migbench_agent.messages`. Task open/done queries live on
